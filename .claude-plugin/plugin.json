@@ -1,0 +1,12 @@
+{
+  "name": "win-dev-ops",
+  "version": "1.0.0",
+  "description": "Evidence-first Windows 10/11 developer workstation operations suite: 15-second 5-pillar read-only triage plus 5 reversible specialists (Storage, Network/TUN, App Boxing, Performance/Power, Environment/PATH).",
+  "author": {
+    "name": "yuwen773"
+  },
+  "homepage": "https://github.com/yuwen773/win-dev-ops",
+  "repository": "https://github.com/yuwen773/win-dev-ops",
+  "license": "MIT",
+  "skills": "./skills/"
+}

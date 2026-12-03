@@ -1,0 +1,49 @@
+name: Win Dev Ops Plugin CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify-plugin:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify required suite files
+        shell: pwsh
+        run: |
+          $required = @(
+            'plugin.json',
+            '.codex-plugin/plugin.json',
+            '.claude-plugin/plugin.json',
+            '.claude-plugin/marketplace.json',
+            'rules/AGENTS.md',
+            'sync-manifest.json',
+            'assets/logo.svg',
+            'assets/demo.gif',
+            'README.md',
+            'README.en.md',
+            'LICENSE',
+            'CHANGELOG.md',
+            'skills/win-dev-triage/SKILL.md',
+            'skills/win-dev-triage/scripts/workstation-triage.ps1'
+          )
+          foreach ($f in $required) {
+            if (-not (Test-Path -LiteralPath $f)) { throw "Missing required file: $f" }
+            Write-Host "[PASS] $f exists"
+          }
+
+      - name: Run full multi-runtime plugin verification gate
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-plugin.ps1

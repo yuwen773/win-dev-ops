@@ -1,0 +1,66 @@
+---
+name: win-dev-triage
+description: >-
+  Windows 开发机 15 秒五维只读总检与分诊入口 (Win Dev Triage) — Strictly read-only,
+  zero-admin, 15-second health check across all 5 Windows 10/11 developer workstation
+  pillars (Storage, Network/Proxy, App Hygiene, Performance/Power, Environment/PATH),
+  producing a RED/YELLOW/GREEN scorecard and handing off to the right specialist skill
+  for deep audit and reversible remediation. Use ONLY when the user asks for a broad
+  whole-workstation health check, quarterly checkup, new-PC acceptance check, or does
+  not know which subsystem is causing trouble. Triggers: 全面体检, 五维体检, 开发机体检,
+  工作站巡检, 电脑综合体检, 全面检查一下电脑, workstation health check, full Windows triage,
+  5-pillar checkup. Do NOT trigger when the user already names a single specific domain
+  (disk cleanup -> windows-storage-ops, Wi-Fi/TUN -> windows-network-ops, flat-app
+  boxing -> windows-app-migrate, Ghost RAM/sleep -> windows-perf-ops, PATH/encoding ->
+  windows-env-ops) — route directly to that specialist instead.
+---
+
+# Win Dev Triage — Windows 开发机 15 秒五维只读分诊台
+
+A **100% read-only, zero-admin, 15-second triage dispatcher** for the `win-dev-ops` suite.
+It NEVER modifies files, Registry, services, network settings, or environment variables.
+Its sole job is to score all 5 workstation pillars quickly and route the user to the
+highest-priority specialist skill for deep diagnostics and reversible fixes.
+
+---
+
+## Core Guardrails (Non-Negotiable)
+
+1. **Strictly Read-Only (Zero Mutations, Zero UAC)**:
+   `workstation-triage.ps1` performs zero writes and requires zero Admin privileges.
+   Never perform ad-hoc fixes inside triage — always hand off mutations to the matching
+   specialist skill (`windows-storage-ops`, `windows-network-ops`, `windows-app-migrate`,
+   `windows-perf-ops`, or `windows-env-ops`) so full Dry-Run, backup, and LIFO rollback apply.
+2. **Direct-to-Specialist Priority**:
+   If the user already states a single specific problem (e.g., "C drive full", "python3 opens Store",
+   "Wi-Fi jitter"), skip `win-dev-triage` and invoke that specialist directly.
+3. **Zero Heavy Crawls in Triage**:
+   Triage never walks full drive trees or runs external speed tests; it samples fast OS signals
+   and reuses `windows-env-ops/scripts/env-audit.ps1` directly to stay under ~15 seconds.
+
+---
+
+## 2-Step Triage & Handoff Workflow
+
+Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
+
+### Step 1: Run 15-Second Read-Only 5-Pillar Scorecard
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\workstation-triage.ps1" -OutJson "<TEMP>\workstation_triage.json"
+```
+This collects fast read-only signals across all 5 pillars:
+- **Storage**: Logical fixed drives free GB & % (flags C: < 15 GB or < 10% RED, < 30 GB or < 18% YELLOW).
+- **Network**: All 4 proxy planes (TUN adapters, WinINET, WinHTTP, User/Machine `*_proxy`), default gateway, and DNS servers.
+- **App Hygiene**: Non-system drive root loose `.exe`/`.dll` scatter check (plus on-demand app boxing readiness).
+- **Performance & Power**: `psapi.dll` `GetPerformanceInfo` (RAM %, Available GB, Commit GB, Kernel Non-Paged Pool GB), AC Power Overlay GUID, and AC Sleep timeout.
+- **Environment & Toolchains**: Reuses sibling `windows-env-ops/scripts/env-audit.ps1` for exact P0/P1/P2 counts (broken toolchains, Store stubs, `LongPathsEnabled`, Developer Mode, `PYTHONUTF8`, dead env vars, with fail-closed secret redaction).
+
+### Step 2: Present Scorecard & Hand Off via `AskUserQuestion`
+1. Display the 5-pillar **RED / YELLOW / GREEN** scorecard table with concrete evidence per pillar.
+2. **STOP** and use `AskUserQuestion` / `ask_question` to let the user pick which RED/YELLOW pillar
+   (or specialist) to enter next:
+   - **Storage** → activate `windows-storage-ops`
+   - **Network** → activate `windows-network-ops`
+   - **App Hygiene** → activate `windows-app-migrate`
+   - **Performance & Power** → activate `windows-perf-ops`
+   - **Environment & Toolchains** → activate `windows-env-ops`

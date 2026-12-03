@@ -1,0 +1,67 @@
+{
+    "captured_at":  "2026-12-03T16:02:52.1999860+08:00",
+    "scenes":  [
+                   {
+                       "pill":  "1. 15s 5-Pillar Triage",
+                       "title":  "Zero-Admin Read-Only 5-Pillar Workstation Scorecard",
+                       "command":  ".\\skills\\win-dev-triage\\scripts\\workstation-triage.ps1",
+                       "exitCode":  0,
+                       "lines":  [
+                                     "==================================================================",
+                                     " Win Dev Ops Suite - 5-Pillar Read-Only Triage (v1.0.0 | 7.2s)",
+                                     "==================================================================",
+                                     " [GREEN ] Storage     -\u003e windows-storage-ops",
+                                     "          C: 115.9/300GB (38.6% free) | D: 298.5/652.9GB (45.7% free)",
+                                     " [GREEN ] Network     -\u003e windows-network-ops",
+                                     "          TUN=ON (1) | WinINET=OFF | WinHTTP=Direct | DNS=172.19.0.2,223.5.5.5,119.29.29.29",
+                                     " [GREEN ] Apps        -\u003e windows-app-migrate",
+                                     "          No loose .exe/.dll scatter on data drive roots (on-demand boxing ready)",
+                                     " [RED   ] Performance -\u003e windows-perf-ops",
+                                     "          RAM 87% (Avail 1.97/15.18GB) | Commit 33.37GB | NonPaged 2.03GB | Overlay=Balanced | ACSleep=Never(0s)",
+                                     " [YELLOW] Environment -\u003e windows-env-ops",
+                                     "          Findings P0=0/P1=4/P2=1 | Broken=0 | StoreStubs=0 | LongPaths=1 | DevMode=1 | PYUTF8=1",
+                                     "------------------------------------------------------------------",
+                                     " Recommended Handoff Order : windows-perf-ops -\u003e windows-env-ops",
+                                     " Mode: 100% Read-Only (0 mutations, 0 UAC). Hand off edits to specialists."
+                                 ]
+                   },
+                   {
+                       "pill":  "2. Tag-Pinned Sync",
+                       "title":  "SHA256 Single-Source-of-Truth Sync Check Across 5 Repos",
+                       "command":  ".\\scripts\\sync-skills.ps1 -Check",
+                       "exitCode":  0,
+                       "lines":  [
+                                     "Verifying synced specialist payloads against pinned release tags...",
+                                     "",
+                                     "[MATCH] windows-storage-ops @ v1.1.2 (12 payload files SHA256 verified)",
+                                     "[MATCH] windows-network-ops @ v1.0.0 (9 payload files SHA256 verified)",
+                                     "[MATCH] windows-app-migrate @ v1.0.0 (10 payload files SHA256 verified)",
+                                     "[MATCH] windows-perf-ops @ v1.0.0 (10 payload files SHA256 verified)",
+                                     "[MATCH] windows-env-ops @ v1.0.0 (11 payload files SHA256 verified)",
+                                     "",
+                                     "Zero manual copy drift: 52 specialist files SHA256-locked to GitHub tags."
+                                 ]
+                   },
+                   {
+                       "pill":  "3. 4-Runtime Bundle",
+                       "title":  "Antigravity + OpenAI Codex + Claude Code + skills.sh Native",
+                       "command":  "npx skills add yuwen773/win-dev-ops",
+                       "exitCode":  0,
+                       "lines":  [
+                                     "Multi-Runtime Plugin Manifests Ready:",
+                                     "  [PASS] Antigravity : plugin.json + rules/AGENTS.md + assets/logo.svg",
+                                     "  [PASS] OpenAI Codex: .codex-plugin/plugin.json (interface + ./skills/)",
+                                     "  [PASS] Claude Code : .claude-plugin/plugin.json + marketplace.json",
+                                     "  [PASS] skills.sh   : npx skills add yuwen773/win-dev-ops (6 skills)",
+                                     "",
+                                     "6 Bundled Skills (1 Triage + 5 Tag-Pinned Specialists):",
+                                     "  1. win-dev-triage       (15s read-only 5-pillar scorecard)",
+                                     "  2. windows-storage-ops  (@v1.1.2  C:/D: cleanup, caches, WSL/Docker)",
+                                     "  3. windows-network-ops  (@v1.0.0  Wi-Fi/Mesh, 4-plane TUN/proxy, DNS)",
+                                     "  4. windows-app-migrate  (@v1.0.0  Flat-app boxing \u0026 pointer remapping)",
+                                     "  5. windows-perf-ops     (@v1.0.0  Ghost RAM, 0-WDK Pool Tags, S0ix)",
+                                     "  6. windows-env-ops      (@v1.0.0  PATH shadowing, AppExecLink, UTF-8)"
+                                 ]
+                   }
+               ]
+}

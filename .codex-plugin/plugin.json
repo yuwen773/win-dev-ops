@@ -1,0 +1,45 @@
+{
+  "name": "win-dev-ops",
+  "version": "1.0.0",
+  "description": "Evidence-first Windows 10/11 developer workstation operations suite: 15-second 5-pillar read-only triage + 5 reversible specialists (Storage, Network/TUN, App Boxing, Performance/Power, Environment/PATH) with Dry-Run, single UAC, and LIFO rollback.",
+  "author": {
+    "name": "yuwen773"
+  },
+  "homepage": "https://github.com/yuwen773/win-dev-ops",
+  "repository": "https://github.com/yuwen773/win-dev-ops",
+  "license": "MIT",
+  "keywords": [
+    "windows",
+    "powershell",
+    "workstation",
+    "storage",
+    "network",
+    "performance",
+    "environment",
+    "path",
+    "rollback",
+    "devops"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Win Dev Ops Suite",
+    "shortDescription": "5-pillar Windows 10/11 developer workstation ops",
+    "longDescription": "All-in-one evidence-first Windows 10/11 workstation toolkit: run a 15-second read-only 5-pillar triage dashboard, then hand off safely to reversible specialists for disk storage, Wi-Fi/TUN/DNS networking, flat-app boxing, Ghost RAM/S0ix performance, and PATH/encoding drift.",
+    "developerName": "yuwen773",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/yuwen773/win-dev-ops",
+    "defaultPrompt": [
+      "Run a 15-second read-only 5-pillar health check on my Windows dev workstation",
+      "Diagnose Windows PATH shadowing, Store stubs, and GBK/LongPaths switches read-only",
+      "Audit Ghost RAM, Non-Paged Pool, and C drive space without modifying anything"
+    ],
+    "brandColor": "#0EA5E9",
+    "composerIcon": "./assets/logo.svg",
+    "logo": "./assets/logo.svg"
+  }
+}

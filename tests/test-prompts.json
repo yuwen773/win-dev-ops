@@ -1,0 +1,33 @@
+{
+  "plugin": "win-dev-ops",
+  "routing_cases": [
+    {
+      "prompt": "帮我给这台 Windows 开发机做一次全面的五维只读体检，看看哪里最该先处理。",
+      "expected_skill": "win-dev-triage"
+    },
+    {
+      "prompt": "Run a 15-second read-only health check across my Windows dev workstation and tell me what to fix first.",
+      "expected_skill": "win-dev-triage"
+    },
+    {
+      "prompt": "C盘快满了，帮我审计大目录并安全清理缓存、迁移 WSL/Docker。",
+      "expected_skill": "windows-storage-ops"
+    },
+    {
+      "prompt": "开了 Clash TUN 以后网速慢延迟高、DNS 泄露，帮我查一下网络。",
+      "expected_skill": "windows-network-ops"
+    },
+    {
+      "prompt": "有个软件直接散装到 D 盘根目录了，exe 和 dll 到处都是，帮我无损归拢装箱。",
+      "expected_skill": "windows-app-migrate"
+    },
+    {
+      "prompt": "任务管理器内存占 95% 但进程加起来不到一半，帮我查幽灵内存和非分页池。",
+      "expected_skill": "windows-perf-ops"
+    },
+    {
+      "prompt": "敲 python3 弹微软商店、java -version 没输出、Python 读写中文报 GBK 错，帮我体检一下开发环境。",
+      "expected_skill": "windows-env-ops"
+    }
+  ]
+}
