@@ -37,12 +37,13 @@ function Get-TreeHashMap([string]$RootDir) {
         if (Test-Path -LiteralPath $full -PathType Leaf) {
             $map[$p] = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
         } elseif (Test-Path -LiteralPath $full -PathType Container) {
-            $files = @(Get-ChildItem -LiteralPath $full -Recurse -File | Where-Object {
-                $_.FullName -notmatch '\\__pycache__\\' -and $_.Extension -notin @('.pyc', '.pyo')
-            } | Sort-Object FullName)
-            foreach ($f in $files) {
-                $rel = $f.FullName.Substring($RootDir.Length + 1).Replace('\', '/')
-                $map[$rel] = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+            # Use provider-relative names, including when the root was opened through an 8.3 alias.
+            $files = @(Get-ChildItem -LiteralPath $full -Recurse -File -Name | Where-Object {
+                $_ -notmatch '(?:^|[\\/])__pycache__[\\/]' -and [IO.Path]::GetExtension($_) -notin @('.pyc', '.pyo')
+            } | Sort-Object)
+            foreach ($file in $files) {
+                $rel = $p + '/' + $file.Replace('\', '/')
+                $map[$rel] = (Get-FileHash -LiteralPath (Join-Path $full $file) -Algorithm SHA256).Hash
             }
         }
     }
