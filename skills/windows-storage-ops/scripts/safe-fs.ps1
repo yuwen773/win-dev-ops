@@ -247,13 +247,24 @@ function Repair-GitWorktreesSafe {
 
 function Get-DirStatsFast {
     <# Multi-threaded native NTFS size + file count via robocopy /L /XJ (supports en-US & zh-CN). #>
-    param([Parameter(Mandatory = $true)][string]$Path)
+    param([Parameter(Mandatory = $true)][string]$Path, [switch]$RequireMeasured)
     if (-not (Test-Path -LiteralPath $Path)) { return $null }
+    if ($RequireMeasured) {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        if ($item.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline)) {
+            throw 'Directory is a reparse point or offline.'
+        }
+    }
     $out = @(robocopy $Path "NULL" /L /E /BYTES /NFL /NDL /NJH /XJ /R:0 /W:0 /MT:8 2>$null)
+    $copyExit = $LASTEXITCODE
     $files = 0L; $bytes = 0L
+    $filesMeasured = $false; $bytesMeasured = $false
     foreach ($line in $out) {
-        if ($line -match '^\s*(?:Files|文件)\s*:\s*(\d+)') { $files = [int64]$Matches[1] }
-        elseif ($line -match '^\s*(?:Bytes|字节)\s*:\s*(\d+)') { $bytes = [int64]$Matches[1] }
+        if ($line -match '^\s*(?:Files|文件)\s*:\s*(\d+)') { $files = [int64]$Matches[1]; $filesMeasured = $true }
+        elseif ($line -match '^\s*(?:Bytes|字节)\s*:\s*(\d+)') { $bytes = [int64]$Matches[1]; $bytesMeasured = $true }
+    }
+    if ($RequireMeasured -and ($copyExit -ge 8 -or -not ($filesMeasured -and $bytesMeasured))) {
+        throw "Directory measurement is incomplete (robocopy exit $copyExit)."
     }
     return [PSCustomObject]@{
         Path  = $Path
@@ -328,7 +339,7 @@ function Get-GitWorktreesDetailed {
                 $item = Get-Item -LiteralPath $rec.WinPath -Force -ErrorAction Stop
                 $ageDays = [math]::Round(((Get-Date) - $item.LastWriteTime).TotalDays, 0)
             } catch {}
-            $stOut = @(git -C $rec.WinPath status --porcelain 2>$null)
+            $stOut = @(git --no-optional-locks -C $rec.WinPath status --porcelain 2>$null)
             if ($LASTEXITCODE -ne 0) {
                 $state = 'UNREADABLE'
             } else {
@@ -365,7 +376,7 @@ function Get-EffectiveEnvVar {
 
 function Get-CacheBackflowReport {
     <# Detects C-drive cache backflow (env var points off C:, yet default C: path regrew) and large unredirected dev caches. #>
-    param([double]$MinWarnGB = 0.2)
+    param([double]$MinWarnGB = 0.2, [ref]$Coverage)
     $sysDrive = if ($env:SystemDrive) { $env:SystemDrive } else { 'C:' }
     $pairs = @(
         @{ Name = '.rustup';          EnvVar = 'RUSTUP_HOME';              DefaultPath = "$env:USERPROFILE\.rustup";            ConfigHint = '' },
@@ -386,8 +397,15 @@ function Get-CacheBackflowReport {
     $hits = New-Object System.Collections.Generic.List[object]
     foreach ($p in $pairs) {
         $defPath = $p.DefaultPath
-        if (-not (Test-Path -LiteralPath $defPath)) { continue }
-        $st = Get-DirStatsFast -Path $defPath
+        try {
+            if (-not (Test-Path -LiteralPath $defPath)) { continue }
+            $st = Get-DirStatsFast -Path $defPath -RequireMeasured:($null -ne $Coverage)
+            if ($null -eq $st -and $null -ne $Coverage) { $Coverage.Value = 'partial' }
+        } catch {
+            if ($null -eq $Coverage) { throw }
+            $Coverage.Value = 'partial'
+            continue
+        }
         if (-not $st -or $st.GB -lt $MinWarnGB) { continue }
         $envVal = if ($p.EnvVar) { Get-EffectiveEnvVar -Name $p.EnvVar } else { $null }
         $normDef = $defPath.TrimEnd('\').ToLowerInvariant()
@@ -414,8 +432,16 @@ function Get-CacheBackflowReport {
     }
 
     # Also catch Electron *-updater caches in LocalAppData >= $MinWarnGB
-    foreach ($upd in @(Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Filter '*-updater' -ErrorAction SilentlyContinue)) {
-        $st = Get-DirStatsFast -Path $upd.FullName
+    $updaterErrors = @()
+    foreach ($upd in @(Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Filter '*-updater' -ErrorAction SilentlyContinue -ErrorVariable updaterErrors)) {
+        try {
+            $st = Get-DirStatsFast -Path $upd.FullName -RequireMeasured:($null -ne $Coverage)
+            if ($null -eq $st -and $null -ne $Coverage) { $Coverage.Value = 'partial' }
+        } catch {
+            if ($null -eq $Coverage) { throw }
+            $Coverage.Value = 'partial'
+            continue
+        }
         if ($st -and $st.GB -ge $MinWarnGB) {
             $hits.Add([PSCustomObject]@{
                 Kind       = 'UPDATER_CACHE'
@@ -428,11 +454,13 @@ function Get-CacheBackflowReport {
             })
         }
     }
+    if ($null -ne $Coverage -and $updaterErrors.Count) { $Coverage.Value = 'partial' }
     return @($hits.ToArray())
 }
 
 function Get-NativeConfigBackstops {
     <# Read-only metadata check for native cache config files that prevent subprocesses from ignoring User env vars. #>
+    param([switch]$ReportReadErrors)
     $checks = @(
         @{ Tool = 'uv';    EnvVar = 'UV_CACHE_DIR';     Paths = @("$env:APPDATA\uv\uv.toml");                                       Pattern = '(?i)^\s*cache-dir\s*=\s*(.+)$' },
         @{ Tool = 'pip';   EnvVar = 'PIP_CACHE_DIR';    Paths = @("$env:APPDATA\pip\pip.ini");                                      Pattern = '(?i)^\s*cache-dir\s*=\s*(.+)$' },
@@ -444,17 +472,25 @@ function Get-NativeConfigBackstops {
     foreach ($c in $checks) {
         $envVal = if ($c.EnvVar) { Get-EffectiveEnvVar -Name $c.EnvVar } else { $null }
         $foundPath = $null; $settingVal = $null
+        $collected = $true
         foreach ($cand in $c.Paths) {
-            if (Test-Path -LiteralPath $cand -PathType Leaf) {
-                $foundPath = $cand
-                $m = Select-String -LiteralPath $cand -Pattern $c.Pattern -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ($m -and $m.Matches.Count -gt 0) {
-                    $settingVal = $m.Matches[0].Groups[1].Value.Trim().Trim('"', "'")
+            try {
+                if (Test-Path -LiteralPath $cand -PathType Leaf) {
+                    $foundPath = $cand
+                    $onError = if ($ReportReadErrors) { 'Stop' } else { 'SilentlyContinue' }
+                    $m = Select-String -LiteralPath $cand -Pattern $c.Pattern -ErrorAction $onError | Select-Object -First 1
+                    if ($m -and $m.Matches.Count -gt 0) {
+                        $settingVal = $m.Matches[0].Groups[1].Value.Trim().Trim('"', "'")
+                    }
+                    break
                 }
+            } catch {
+                if (-not $ReportReadErrors) { throw }
+                $collected = $false
                 break
             }
         }
-        $needsBackstop = ($null -ne $envVal -and -not $settingVal)
+        $needsBackstop = ($collected -and $null -ne $envVal -and -not $settingVal)
         $rows.Add([PSCustomObject]@{
             Tool          = $c.Tool
             EnvVar        = $c.EnvVar
@@ -462,6 +498,7 @@ function Get-NativeConfigBackstops {
             ConfigPath    = $foundPath
             ConfigValue   = $settingVal
             NeedsBackstop = $needsBackstop
+            Collected     = $collected
         })
     }
     return @($rows.ToArray())

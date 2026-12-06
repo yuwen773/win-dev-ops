@@ -7,8 +7,14 @@
     - Records full Start-Transcript log + JSON summary + auto-generated undo_<ts>.ps1 rollback script.
     - Uses safe-fs.ps1 atomic primitives and rstrtmgr.dll lock diagnostics on any access failure.
 #>
+[CmdletBinding(DefaultParameterSetName = 'Legacy')]
 param(
-    [Parameter(Mandatory = $true)][string]$PlanPath,
+    [Parameter(Mandatory, Position = 0, ParameterSetName = 'Legacy')]
+    [Parameter(Mandatory, ParameterSetName = 'Preview')][string]$PlanPath,
+    [Parameter(Mandatory, ParameterSetName = 'Apply')][string]$PreviewId,
+    [Parameter(ParameterSetName = 'Apply')][string]$PlanSha256,
+    [Parameter(Mandatory, ParameterSetName = 'Preview')]
+    [Parameter(Mandatory, ParameterSetName = 'Apply')][string]$OutJson,
     [switch]$Execute,
     [switch]$ConfirmedByUser,
     [switch]$ConfirmPermanentDeletion,
@@ -18,6 +24,14 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot "safe-fs.ps1")
 . (Join-Path $PSScriptRoot "plan-journal.ps1")
+if ($PSCmdlet.ParameterSetName -ne 'Legacy') {
+    . (Join-Path $PSScriptRoot 'storage-contract.ps1')
+    if ($PSCmdlet.ParameterSetName -eq 'Preview') {
+        exit (Invoke-StoragePreview -PlanPath $PlanPath -LogDir $LogDir -OutJson $OutJson -Execute:$Execute)
+    }
+    exit (Invoke-StorageApprovedPlan -PreviewId $PreviewId -PlanSha256 $PlanSha256 -LogDir $LogDir -OutJson $OutJson `
+        -Execute:$Execute -ConfirmedByUser:$ConfirmedByUser -ConfirmPermanentDeletion:$ConfirmPermanentDeletion)
+}
 Disable-ConsoleQuickEdit
 
 function ConvertTo-PsLiteral {

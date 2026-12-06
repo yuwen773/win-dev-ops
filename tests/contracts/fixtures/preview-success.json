@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "domain": "storage",
+  "preview_id": "0123456789abcdef0123456789abcdef",
+  "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "approvable": true,
+  "reason_code": "",
+  "actions": [
+    {
+      "step_id": "1",
+      "type": "remove_file",
+      "target": "C:\\Users\\Example\\Documents\\sample.txt",
+      "before": {
+        "state": "present",
+        "size_bytes": 12,
+        "modified_ticks": 638795000000000000,
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "after": {
+        "state": "quarantined"
+      },
+      "scope": "user",
+      "risk": "reversible",
+      "reversible": true,
+      "requires_permanent_confirmation": false,
+      "preconditions": [
+        {
+          "code": "FILE_FINGERPRINT",
+          "passed": true
+        }
+      ],
+      "status": "READY",
+      "reason_code": ""
+    }
+  ]
+}

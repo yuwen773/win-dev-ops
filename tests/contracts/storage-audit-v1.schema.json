@@ -1,0 +1,231 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Storage audit v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "collected_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "volumes": {
+      "type": "array",
+      "items": {
+        "allOf": [
+          {
+            "type": "object",
+            "properties": {
+              "drive_letter": {
+                "type": "string"
+              },
+              "total_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "available_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "collection_status": {
+                "enum": [
+                  "measured",
+                  "unavailable"
+                ]
+              }
+            },
+            "required": [
+              "drive_letter",
+              "total_bytes",
+              "available_bytes",
+              "collection_status"
+            ]
+          },
+          {
+            "if": {
+              "properties": {
+                "collection_status": {
+                  "const": "measured"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "total_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "available_bytes": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "minLength": 1
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ]
+          },
+          "parameters": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "type",
+          "severity",
+          "parameters"
+        ]
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "properties": {
+        "volumes": {
+          "enum": [
+            "measured",
+            "partial",
+            "unavailable",
+            "skipped"
+          ]
+        },
+        "cache_backflow": {
+          "enum": [
+            "measured",
+            "partial",
+            "unavailable",
+            "skipped"
+          ]
+        },
+        "native_config": {
+          "enum": [
+            "measured",
+            "partial",
+            "unavailable",
+            "skipped"
+          ]
+        },
+        "git_worktrees": {
+          "enum": [
+            "measured",
+            "partial",
+            "unavailable",
+            "skipped"
+          ]
+        }
+      },
+      "required": [
+        "volumes",
+        "cache_backflow",
+        "native_config",
+        "git_worktrees"
+      ]
+    },
+    "native_configs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string",
+            "minLength": 1
+          },
+          "env_var": {
+            "type": "string"
+          },
+          "config_path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "configured",
+              "missing",
+              "not_detected",
+              "unknown"
+            ]
+          }
+        },
+        "required": [
+          "tool",
+          "env_var",
+          "config_path",
+          "status"
+        ]
+      }
+    },
+    "worktrees": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "branch": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "minLength": 1
+          },
+          "is_locked": {
+            "type": "boolean"
+          },
+          "dirty_files": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "repository",
+          "path",
+          "branch",
+          "status",
+          "is_locked",
+          "dirty_files"
+        ]
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "collected_at",
+    "volumes",
+    "findings",
+    "coverage",
+    "native_configs",
+    "worktrees"
+  ]
+}

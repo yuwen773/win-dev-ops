@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "domain": "storage",
+  "preview_id": "0123456789abcdef0123456789abcdef",
+  "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "approvable": false,
+  "reason_code": "PREFLIGHT_BLOCKED",
+  "actions": [
+    {
+      "step_id": "1",
+      "type": "remove_file",
+      "target": "C:\\Windows\\system.ini",
+      "before": {
+        "state": "unknown"
+      },
+      "after": {
+        "state": "unknown"
+      },
+      "scope": "user",
+      "risk": "unknown",
+      "reversible": false,
+      "requires_permanent_confirmation": false,
+      "preconditions": [
+        {
+          "code": "PROTECTED_TARGET",
+          "passed": false
+        }
+      ],
+      "status": "BLOCKED",
+      "reason_code": "PROTECTED_TARGET"
+    }
+  ]
+}

@@ -1,0 +1,163 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Storage preview v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "domain": {
+      "const": "storage"
+    },
+    "preview_id": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{32})?$"
+    },
+    "plan_sha256": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{64})?$"
+    },
+    "approvable": {
+      "type": "boolean"
+    },
+    "reason_code": {
+      "type": "string",
+      "pattern": "^[A-Z_]*$"
+    },
+    "actions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/action"
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "domain",
+    "preview_id",
+    "plan_sha256",
+    "approvable",
+    "reason_code",
+    "actions"
+  ],
+  "definitions": {
+    "action": {
+      "type": "object",
+      "properties": {
+        "step_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "before": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "enum": [
+                "present",
+                "unknown"
+              ]
+            },
+            "size_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "modified_ticks": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^(?:[0-9a-f]{64})?$"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        "after": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "enum": [
+                "quarantined",
+                "deleted",
+                "unknown"
+              ]
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "user",
+            "admin"
+          ]
+        },
+        "risk": {
+          "enum": [
+            "reversible",
+            "permanent",
+            "unknown"
+          ]
+        },
+        "reversible": {
+          "type": "boolean"
+        },
+        "requires_permanent_confirmation": {
+          "type": "boolean"
+        },
+        "preconditions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "passed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "code",
+              "passed"
+            ]
+          }
+        },
+        "status": {
+          "enum": [
+            "READY",
+            "BLOCKED"
+          ]
+        },
+        "reason_code": {
+          "type": "string",
+          "pattern": "^[A-Z_]*$"
+        }
+      },
+      "required": [
+        "step_id",
+        "type",
+        "target",
+        "before",
+        "after",
+        "scope",
+        "risk",
+        "reversible",
+        "requires_permanent_confirmation",
+        "preconditions",
+        "status",
+        "reason_code"
+      ]
+    }
+  }
+}

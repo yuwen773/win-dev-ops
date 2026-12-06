@@ -9,7 +9,8 @@
 param(
     [string[]]$Drives = @(),
     [string[]]$CodeRoots = @(),
-    [double]$MinReportGB = 0.3
+    [double]$MinReportGB = 0.3,
+    [string]$OutJson
 )
 
 $ErrorActionPreference = 'Continue'
@@ -20,10 +21,15 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
 
 # Auto-discover fixed local drives if not explicitly supplied
 if ($Drives.Count -eq 0) {
-    $Drives = @(Get-Volume -ErrorAction SilentlyContinue |
-        Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' -and $_.Size -gt 1GB } |
-        Sort-Object DriveLetter |
-        ForEach-Object { [string]$_.DriveLetter })
+    if ($OutJson) {
+        $Drives = @([IO.DriveInfo]::GetDrives() | Where-Object DriveType -eq 'Fixed' |
+            ForEach-Object { $_.Name.TrimEnd(':\') } | Sort-Object)
+    } else {
+        $Drives = @(Get-Volume -ErrorAction SilentlyContinue |
+            Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' -and $_.Size -gt 1GB } |
+            Sort-Object DriveLetter |
+            ForEach-Object { [string]$_.DriveLetter })
+    }
 }
 
 # Auto-discover candidate code roots across fixed drives + user profile if not supplied
@@ -40,6 +46,14 @@ if ($CodeRoots.Count -eq 0) {
         if (Test-Path -LiteralPath $p) { $candidates.Add($p) }
     }
     $CodeRoots = @($candidates | Sort-Object -Unique)
+}
+
+if ($OutJson) {
+    $ErrorActionPreference = 'Stop'
+    . (Join-Path $PSScriptRoot 'plan-journal.ps1')
+    . (Join-Path $PSScriptRoot 'storage-audit-json.ps1')
+    Write-StorageAuditJson -Drives $Drives -CodeRoots $CodeRoots -OutJson $OutJson
+    exit 0
 }
 
 Write-Host "================ FAST READ-ONLY DEEP AUDIT ($(Get-Date -Format 'yyyy-MM-dd HH:mm')) ================" -ForegroundColor Cyan
