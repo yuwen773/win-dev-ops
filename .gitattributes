@@ -1,3 +1,6 @@
 skills/** text=auto eol=lf
 scripts/patches/*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof
 scripts/plan-journal.ps1 text eol=lf
+desktop/** text=auto eol=lf
+desktop/**/*.png binary
+desktop/**/*.ico binary

@@ -1,0 +1,78 @@
+@import "tailwindcss";
+@import "../ui/primitives/styles.css";
+
+:root {
+  --wdo-canvas: #050811;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--wdo-canvas);
+  color: var(--lg-foreground);
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+}
+
+.aurora-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(60rem 40rem at 12% 8%, rgba(56, 189, 248, 0.32), transparent 60%),
+    radial-gradient(50rem 36rem at 88% 12%, rgba(168, 85, 247, 0.28), transparent 62%),
+    radial-gradient(46rem 38rem at 50% 100%, rgba(16, 185, 129, 0.22), transparent 60%),
+    linear-gradient(160deg, #050811 0%, #0a1022 55%, #050811 100%);
+}
+
+html[data-theme="light"] .aurora-backdrop {
+  background:
+    radial-gradient(60rem 40rem at 12% 8%, rgba(56, 189, 248, 0.25), transparent 60%),
+    radial-gradient(50rem 36rem at 88% 12%, rgba(168, 85, 247, 0.2), transparent 62%),
+    radial-gradient(46rem 38rem at 50% 100%, rgba(16, 185, 129, 0.18), transparent 60%),
+    linear-gradient(160deg, #f4f6fb 0%, #e9eef8 55%, #f4f6fb 100%);
+}
+
+html[data-reduce-transparency="true"] {
+  --lg-blur: 0px;
+  --lg-saturate: 1;
+  --lg-glass: #1c1c1f;
+  --lg-glass-active: #2a2a2e;
+  --lg-glass-clear: #1c1c1f;
+  --lg-glass-clear-active: #2a2a2e;
+  --lg-sidebar-glass: #131313;
+  --lg-field-glass: #1c1c1f;
+  --lg-field-glass-active: #2a2a2e;
+  --lg-surface: #1c1c1f;
+}
+
+html[data-theme="light"][data-reduce-transparency="true"] {
+  --lg-glass: #ffffff;
+  --lg-glass-active: #ececf0;
+  --lg-glass-clear: #ffffff;
+  --lg-glass-clear-active: #ececf0;
+  --lg-sidebar-glass: #e3e2e1;
+  --lg-field-glass: #fcfcfc;
+  --lg-field-glass-active: #ececf0;
+  --lg-surface: #fafafc;
+}
+
+html[data-reduce-transparency="true"] .aurora-backdrop {
+  background: #050811;
+}
+
+html[data-theme="light"][data-reduce-transparency="true"] .aurora-backdrop {
+  background: #f4f6fb;
+}
+
+html[data-reduce-transparency="true"] *,
+html[data-reduce-transparency="true"] *::before,
+html[data-reduce-transparency="true"] *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}

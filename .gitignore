@@ -8,3 +8,6 @@ Thumbs.db
 *.log
 .skills-sync-*
 .skills-sync.lock
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
