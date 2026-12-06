@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1280, initial-scale=1.0" />
+<title>win-dev-ops — Product Launch Promo</title>
+<style>
+  :root {
+    --bg: #050811;
+    --panel: rgba(14, 21, 38, 0.78);
+    --panel-strong: rgba(17, 25, 45, 0.90);
+    --border: rgba(148, 163, 184, 0.16);
+    --border-hi: rgba(255, 255, 255, 0.18);
+    --text: #F8FAFC;
+    --muted: #94A3B8;
+    --dim: #64748B;
+    --cyan: #38BDF8;
+    --emerald: #34D399;
+    --violet: #A78BFA;
+    --amber: #FBBF24;
+    --rose: #FB7185;
+    --font-sans: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "Cascadia Mono", "Consolas", monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 1280px;
+    height: 720px;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  #stage {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    overflow: hidden;
+    background:
+      radial-gradient(900px 520px at 18% 12%, rgba(56, 189, 248, 0.12), transparent 65%),
+      radial-gradient(840px 500px at 84% 85%, rgba(167, 139, 250, 0.13), transparent 65%),
+      radial-gradient(640px 420px at 50% 50%, rgba(52, 211, 153, 0.06), transparent 70%),
+      #050811;
+  }
+
+  /* Subtle dot grid */
+  .grid-overlay {
+    position: absolute;
+    inset: 0;
+    background-image: radial-gradient(rgba(148, 163, 184, 0.15) 1px, transparent 1px);
+    background-size: 28px 28px;
+    mask-image: radial-gradient(ellipse 80% 78% at 50% 50%, black 35%, transparent 100%);
+    opacity: 0.45;
+    pointer-events: none;
+  }
+
+  /* Floating aurora orbs */
+  .orb {
+    position: absolute;
+    border-radius: 50%;
+    filter: blur(80px);
+    pointer-events: none;
+    will-change: transform;
+  }
+  .orb-1 { width: 420px; height: 420px; background: rgba(56, 189, 248, 0.16); left: -80px; top: -100px; }
+  .orb-2 { width: 460px; height: 460px; background: rgba(167, 139, 250, 0.15); right: -100px; bottom: -120px; }
+  .orb-3 { width: 320px; height: 320px; background: rgba(52, 211, 153, 0.10); left: 480px; top: 200px; }
+
+  /* Persistent top chrome */
+  .topbar {
+    position: absolute;
+    top: 24px;
+    left: 44px;
+    right: 44px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    z-index: 50;
+  }
+  .brand-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 14px 6px 8px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(14px);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  .brand-chip span.ver {
+    color: var(--cyan);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.14);
+  }
+  .act-pills {
+    display: flex;
+    gap: 8px;
+  }
+  .act-pill {
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 5px 12px;
+    border-radius: 999px;
+    color: var(--dim);
+    background: rgba(15, 23, 42, 0.55);
+    border: 1px solid rgba(148, 163, 184, 0.10);
+  }
+  .act-pill.active {
+    color: #050811;
+    background: linear-gradient(135deg, var(--cyan), #7DD3FC);
+    border-color: transparent;
+    box-shadow: 0 0 18px rgba(56, 189, 248, 0.35);
+  }
+
+  /* Bottom timeline bar */
+  .timeline-track {
+    position: absolute;
+    left: 44px;
+    right: 44px;
+    bottom: 20px;
+    height: 3px;
+    background: rgba(148, 163, 184, 0.16);
+    border-radius: 999px;
+    overflow: hidden;
+    z-index: 50;
+  }
+  .timeline-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--cyan), var(--emerald), var(--violet));
+    border-radius: 999px;
+  }
+
+  /* Scene container */
+  .act {
+    position: absolute;
+    inset: 0;
+    padding: 84px 56px 48px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Glass card base */
+  .glass {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-top-color: var(--border-hi);
+    border-radius: 18px;
+    backdrop-filter: blur(16px);
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--cyan);
+    margin-bottom: 10px;
+  }
+  .h1 {
+    font-size: 46px;
+    font-weight: 700;
+    line-height: 1.12;
+    letter-spacing: -0.025em;
+    background: linear-gradient(180deg, #FFFFFF 0%, #CBD5E1 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .h2 {
+    font-size: 36px;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    background: linear-gradient(180deg, #FFFFFF 0%, #CBD5E1 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .sub {
+    font-size: 18px;
+    color: var(--muted);
+    margin-top: 10px;
+    font-weight: 400;
+  }
+
+  /* ================= ACT 1: PAIN CARDS ================= */
+  .act1-head { text-align: center; margin-bottom: 34px; }
+  .pain-grid {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 18px;
+    width: 100%;
+    max-width: 1120px;
+    margin: 0 auto;
+  }
+  .pain-card {
+    padding: 20px 22px;
+    position: relative;
+    overflow: hidden;
+  }
+  .pain-card.c1 { grid-column: span 2; }
+  .pain-card.c2 { grid-column: span 2; }
+  .pain-card.c3 { grid-column: span 2; }
+  .pain-card.c4 { grid-column: 2 / span 2; }
+  .pain-card.c5 { grid-column: 4 / span 2; }
+  .pain-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    padding: 4px 10px;
+    border-radius: 999px;
+    margin-bottom: 12px;
+  }
+  .badge-red { background: rgba(251, 113, 133, 0.16); color: var(--rose); border: 1px solid rgba(251, 113, 133, 0.35); }
+  .badge-amber { background: rgba(251, 191, 36, 0.15); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.35); }
+  .badge-violet { background: rgba(167, 139, 250, 0.16); color: var(--violet); border: 1px solid rgba(167, 139, 250, 0.35); }
+  .badge-emerald { background: rgba(52, 211, 153, 0.16); color: var(--emerald); border: 1px solid rgba(52, 211, 153, 0.35); }
+  .badge-cyan { background: rgba(56, 189, 248, 0.16); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.35); }
+
+  .pain-cmd {
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: 700;
+    color: #FFFFFF;
+    margin-bottom: 6px;
+  }
+  .pain-desc {
+    font-size: 13.5px;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+  .act1-cta {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    opacity: 0;
+  }
+
+  /* ================= ACT 2: 5-PILLAR TRIAGE ================= */
+  .term-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 13px 20px;
+    border-radius: 14px;
+    background: rgba(9, 13, 25, 0.92);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    margin-bottom: 18px;
+    box-shadow: 0 0 28px rgba(56, 189, 248, 0.10);
+  }
+  .term-left { display: flex; align-items: center; gap: 14px; }
+  .dots { display: flex; gap: 7px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; }
+  .term-title {
+    font-size: 23px;
+    font-weight: 700;
+    color: var(--cyan);
+  }
+  .triage-mode {
+    font-family: var(--font-mono);
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--emerald);
+    background: rgba(52, 211, 153, 0.13);
+    border: 1px solid rgba(52, 211, 153, 0.30);
+    padding: 5px 12px;
+    border-radius: 999px;
+  }
+
+  .bento-5 {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+  .pillar-card {
+    padding: 18px 20px;
+  }
+  .pillar-card.top { grid-column: span 2; }
+  .pillar-card.bot { grid-column: span 3; padding: 22px 24px; }
+  .pillar-card.is-red {
+    background: linear-gradient(120deg, rgba(251, 113, 133, 0.12), transparent 76%), var(--panel);
+    border-color: rgba(251, 113, 133, 0.56);
+    box-shadow: 0 0 32px rgba(251, 113, 133, 0.18), 0 18px 40px rgba(0,0,0,0.45);
+  }
+  .pillar-card.is-yellow {
+    border-color: rgba(251, 191, 36, 0.40);
+    box-shadow: 0 0 28px rgba(251, 191, 36, 0.10), 0 18px 40px rgba(0,0,0,0.45);
+  }
+  .p-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .p-title { font-size: 21px; font-weight: 700; color: #FFFFFF; }
+  .status-pill {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    padding: 4px 10px;
+    border-radius: 999px;
+    letter-spacing: 0.06em;
+  }
+  .p-metric {
+    font-family: var(--font-mono);
+    font-size: 17px;
+    color: #E2E8F0;
+  }
+  .pillar-card.bot .p-metric { font-size: 25px; font-weight: 700; }
+  .pillar-card.is-red .p-metric { color: var(--rose); }
+  .p-detail { font-size: 18px; color: #CBD5E1; margin-top: 5px; }
+  .handoff-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 13px 20px;
+    border-radius: 14px;
+    background: rgba(14, 21, 38, 0.86);
+    border: 1px solid rgba(52, 211, 153, 0.30);
+    font-size: 19px;
+  }
+  .handoff-bar .route { font-family: var(--font-mono); color: var(--amber); font-weight: 700; }
+  .handoff-bar .sample { font-family: var(--font-mono); color: var(--emerald); font-size: 16px; }
+
+  /* ================= ACT 3: SAFETY PIPELINE ================= */
+  .act3-head { text-align: center; margin-bottom: 32px; }
+  .pipe-wrap {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 18px;
+  }
+  .pipe-beam-track {
+    position: absolute;
+    top: 46px;
+    left: 110px;
+    right: 110px;
+    height: 3px;
+    background: rgba(148, 163, 184, 0.16);
+    z-index: 0;
+  }
+  .pipe-beam-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--cyan), var(--emerald));
+    box-shadow: 0 0 14px rgba(56, 189, 248, 0.7);
+  }
+  .step-card {
+    position: relative;
+    z-index: 2;
+    padding: 20px;
+    text-align: left;
+  }
+  .step-card.lit {
+    border-color: rgba(56, 189, 248, 0.45);
+    box-shadow: 0 0 28px rgba(56, 189, 248, 0.14), 0 18px 36px rgba(0,0,0,0.45);
+  }
+  .step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    background: rgba(56, 189, 248, 0.15);
+    color: var(--cyan);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    margin-bottom: 14px;
+  }
+  .step-title { font-size: 24px; font-weight: 700; color: #FFFFFF; margin-bottom: 6px; }
+  .step-desc { font-size: 18px; color: #CBD5E1; line-height: 1.4; }
+
+  /* ================= ACT 4: LIVE VERIFIED STATS ================= */
+  .act4-head { text-align: center; margin-bottom: 22px; }
+  .java-proof {
+    padding: 24px 30px;
+    margin-bottom: 16px;
+    border-color: rgba(52, 211, 153, 0.42);
+    background: linear-gradient(100deg, rgba(52, 211, 153, 0.12), transparent), var(--panel);
+    box-shadow: 0 0 36px rgba(52, 211, 153, 0.12), 0 20px 50px rgba(0, 0, 0, 0.45);
+  }
+  .java-command { font: 22px var(--font-mono); color: var(--cyan); margin-bottom: 12px; }
+  .java-result {
+    display: flex;
+    align-items: baseline;
+    gap: 18px;
+    font: 700 36px var(--font-mono);
+    letter-spacing: -0.02em;
+    margin-bottom: 8px;
+  }
+  .stats-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+  }
+  .stat-card {
+    padding: 16px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .stat-label { font-size: 16px; font-weight: 600; color: #CBD5E1; }
+  .stat-value { font: 700 22px var(--font-mono); color: var(--emerald); }
+  .result-before { color: var(--rose); }
+  .result-arrow { color: var(--muted); }
+  .result-after { color: var(--emerald); }
+  .stat-foot { font-size: 19px; color: #CBD5E1; }
+
+  /* ================= ACT 5: 4-RUNTIME FINALE ================= */
+  .act5-center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 22px;
+  }
+  .logo-hero {
+    width: 96px;
+    height: 96px;
+    filter: drop-shadow(0 0 32px rgba(56, 189, 248, 0.45));
+  }
+  .runtime-row {
+    display: flex;
+    gap: 14px;
+    margin-top: 4px;
+  }
+  .rt-pill {
+    padding: 10px 18px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.82);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    min-width: 185px;
+  }
+  .rt-pill.glow {
+    border-color: rgba(56, 189, 248, 0.50);
+    box-shadow: 0 0 24px rgba(56, 189, 248, 0.18);
+  }
+  .rt-name { font-size: 19px; font-weight: 700; color: #FFFFFF; }
+
+  .install-box {
+    margin-top: 8px;
+    padding: 18px 34px;
+    border-radius: 16px;
+    background: rgba(9, 13, 25, 0.94);
+    border: 1.5px solid rgba(52, 211, 153, 0.48);
+    box-shadow: 0 0 40px rgba(52, 211, 153, 0.18);
+    font-family: var(--font-mono);
+    font-size: 28px;
+    font-weight: 700;
+    color: #FFFFFF;
+    letter-spacing: -0.01em;
+    min-width: 590px;
+    text-align: left;
+  }
+  .install-box .prompt { color: var(--emerald); margin-right: 12px; }
+  .cursor {
+    display: inline-block;
+    width: 11px;
+    height: 24px;
+    background: var(--cyan);
+    vertical-align: -4px;
+    margin-left: 4px;
+  }
+  .footer-url {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    color: var(--muted);
+    letter-spacing: 0.03em;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div class="orb orb-1" id="orb1"></div>
+  <div class="orb orb-2" id="orb2"></div>
+  <div class="orb orb-3" id="orb3"></div>
+  <div class="grid-overlay"></div>
+
+  <!-- Top Chrome -->
+  <div class="topbar">
+    <div class="brand-chip">
+      <svg width="20" height="20" viewBox="0 0 128 128" fill="none">
+        <rect x="6" y="6" width="116" height="116" rx="26" fill="#0F172A" stroke="#38BDF8" stroke-width="6"/>
+        <rect x="26" y="28" width="34" height="30" rx="6" fill="#38BDF8"/>
+        <rect x="68" y="28" width="34" height="30" rx="6" fill="#34D399"/>
+        <rect x="26" y="66" width="22" height="34" rx="6" fill="#FBBF24"/>
+        <rect x="53" y="66" width="22" height="34" rx="6" fill="#F472B6"/>
+        <rect x="80" y="66" width="22" height="34" rx="6" fill="#A78BFA"/>
+      </svg>
+      <span>win-dev-ops</span>
+      <span class="ver">v1.0.0</span>
+    </div>
+    <div class="act-pills">
+      <div class="act-pill" id="pill0">01 Problem</div>
+      <div class="act-pill" id="pill1">02 Triage</div>
+      <div class="act-pill" id="pill2">03 Guardrails</div>
+      <div class="act-pill" id="pill3">04 Proof</div>
+      <div class="act-pill" id="pill4">05 Install</div>
+    </div>
+  </div>
+
+  <!-- ================= ACT 1: PAIN HOOK ================= -->
+  <section class="act" id="act1">
+    <div class="act1-head" id="act1Head">
+      <div class="eyebrow">The Silent Windows Developer Tax</div>
+      <div class="h1">Windows dev machines drift and break silently.</div>
+      <div class="sub">Five ways a developer workstation can fail.</div>
+    </div>
+    <div class="pain-grid" id="painGrid">
+      <div class="glass pain-card c1" id="pain0">
+        <span class="pain-badge badge-amber">STORAGE · CRITICAL</span>
+        <div class="pain-cmd">C:\ 98% FULL</div>
+        <div class="pain-desc">Unbounded WSL/Docker VHDX, orphaned caches &amp; file locks.</div>
+      </div>
+      <div class="glass pain-card c2" id="pain1">
+        <span class="pain-badge badge-red">TOOLCHAIN · EXIT -1</span>
+        <div class="pain-cmd">java -version &rarr; silent failure</div>
+        <div class="pain-desc">A broken Oracle shim shadows the installed JDK on PATH.</div>
+      </div>
+      <div class="glass pain-card c3" id="pain2">
+        <span class="pain-badge badge-red">APPEXECLINK · HIJACK</span>
+        <div class="pain-cmd">python3 &rarr; Microsoft Store</div>
+        <div class="pain-desc">A WindowsApps redirector takes precedence over the intended Python.</div>
+      </div>
+      <div class="glass pain-card c4" id="pain3">
+        <span class="pain-badge badge-red">MEMORY · GHOST RAM</span>
+        <div class="pain-cmd">96.6% RAM in use</div>
+        <div class="pain-desc">Nearly 2 GB of non-paged pool contributes to memory pressure.</div>
+      </div>
+      <div class="glass pain-card c5" id="pain4">
+        <span class="pain-badge badge-violet">NETWORK · 4 PLANES</span>
+        <div class="pain-cmd">TUN + WinINET Conflict</div>
+        <div class="pain-desc">Proxy leaks, DNS latency &amp; silent CLI timeouts across planes.</div>
+      </div>
+    </div>
+    <div class="act1-cta" id="act1Cta">
+      <svg class="logo-hero" viewBox="0 0 128 128" fill="none">
+        <rect x="6" y="6" width="116" height="116" rx="26" fill="#0F172A" stroke="#38BDF8" stroke-width="4"/>
+        <rect x="26" y="28" width="34" height="30" rx="6" fill="#38BDF8"/>
+        <rect x="68" y="28" width="34" height="30" rx="6" fill="#34D399"/>
+        <rect x="26" y="66" width="22" height="34" rx="6" fill="#FBBF24"/>
+        <rect x="53" y="66" width="22" height="34" rx="6" fill="#F472B6"/>
+        <rect x="80" y="66" width="22" height="34" rx="6" fill="#A78BFA"/>
+      </svg>
+      <div class="h1">Stop guessing. Run one suite.</div>
+    </div>
+  </section>
+
+  <!-- ================= ACT 2: 5-PILLAR TRIAGE ================= -->
+  <section class="act" id="act2">
+    <div class="term-bar" id="triageTerm">
+      <div class="term-left">
+        <div class="dots">
+          <span class="dot" style="background:#FB7185"></span>
+          <span class="dot" style="background:#FBBF24"></span>
+          <span class="dot" style="background:#34D399"></span>
+        </div>
+        <div class="term-title">Five-pillar workstation triage</div>
+      </div>
+      <div class="triage-mode">READ-ONLY &middot; NO ADMIN</div>
+    </div>
+
+    <div class="bento-5">
+      <div class="glass pillar-card top" id="pc0">
+        <div class="p-head">
+          <div class="p-title">Storage</div>
+          <span class="status-pill badge-emerald">GREEN</span>
+        </div>
+        <div class="p-metric">C: 38.6% free</div>
+      </div>
+
+      <div class="glass pillar-card top" id="pc1">
+        <div class="p-head">
+          <div class="p-title">Network &amp; Proxy</div>
+          <span class="status-pill badge-emerald">GREEN</span>
+        </div>
+        <div class="p-metric">0 proxy env conflicts</div>
+      </div>
+
+      <div class="glass pillar-card top" id="pc2">
+        <div class="p-head">
+          <div class="p-title">App Hygiene</div>
+          <span class="status-pill badge-emerald">GREEN</span>
+        </div>
+        <div class="p-metric">No app clutter flagged</div>
+      </div>
+
+      <div class="glass pillar-card bot is-red" id="pc3">
+        <div class="p-head">
+          <div class="p-title">Performance &amp; Power</div>
+          <span class="status-pill badge-red">PRIORITY 1</span>
+        </div>
+        <div class="p-metric">88.5% RAM in use</div>
+        <div class="p-detail">2.04 GB non-paged pool</div>
+      </div>
+
+      <div class="glass pillar-card bot is-yellow" id="pc4">
+        <div class="p-head">
+          <div class="p-title">Environment &amp; PATH</div>
+          <span class="status-pill badge-amber">PRIORITY 2</span>
+        </div>
+        <div class="p-metric">0 broken toolchains</div>
+        <div class="p-detail">Review remaining environment findings</div>
+      </div>
+    </div>
+
+    <div class="handoff-bar" id="handoffBar">
+      <div>Recommended next step: <span class="route">windows-perf-ops</span></div>
+      <div class="sample">7.1s sample run &middot; 0 changes</div>
+    </div>
+  </section>
+
+  <!-- ================= ACT 3: SAFETY PIPELINE ================= -->
+  <section class="act" id="act3">
+    <div class="act3-head" id="act3Head">
+      <div class="h2">Read-only first. Changes require approval.</div>
+    </div>
+
+    <div class="pipe-wrap">
+      <div class="pipe-beam-track"><div class="pipe-beam-fill" id="pipeBeam"></div></div>
+      <div class="glass step-card" id="st0">
+        <div class="step-num">01</div>
+        <div class="step-title">Audit</div>
+        <div class="step-desc">Inspect the workstation without admin rights.</div>
+      </div>
+      <div class="glass step-card" id="st1">
+        <div class="step-num">02</div>
+        <div class="step-title">Preview &amp; approve</div>
+        <div class="step-desc">Review the dry run and choose which fixes to apply.</div>
+      </div>
+      <div class="glass step-card" id="st2">
+        <div class="step-num">03</div>
+        <div class="step-title">Apply with undo</div>
+        <div class="step-desc">Back up affected settings and keep a rollback plan.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ACT 4: LIVE VERIFIED PROOF ================= -->
+  <section class="act" id="act4">
+    <div class="act4-head" id="act4Head">
+      <div class="eyebrow">Real workstation case &middot; Windows 11 Build 26200</div>
+      <div class="h2">Java back on PATH.</div>
+    </div>
+
+    <div class="glass java-proof" id="javaProof">
+      <div class="java-command">PS&gt; java -version</div>
+      <div class="java-result">
+        <span class="result-before">Exit -1</span>
+        <span class="result-arrow">&rarr;</span>
+        <span class="result-after" id="javaRestored">Exit 0 &middot; Corretto 21 LTS</span>
+      </div>
+      <div class="stat-foot">Removed the broken Oracle shim from the system PATH.</div>
+    </div>
+
+    <div class="stats-grid" id="supportingProof">
+      <div class="glass stat-card">
+        <div class="stat-label">Python environment</div>
+        <div class="stat-value">Python UTF-8 mode enabled</div>
+        <div class="stat-foot">Store redirector stubs: 2 &rarr; 0</div>
+      </div>
+      <div class="glass stat-card">
+        <div class="stat-label">Commit charge &middot; separate performance run</div>
+        <div class="stat-value">36.13 GB &rarr; 35.12 GB</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ACT 5: 4-RUNTIME FINALE ================= -->
+  <section class="act" id="act5">
+    <div class="act5-center">
+      <svg class="logo-hero" id="finalLogo" viewBox="0 0 128 128" fill="none">
+        <defs>
+          <linearGradient id="g5" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#38BDF8"/>
+            <stop offset="50%" stop-color="#34D399"/>
+            <stop offset="100%" stop-color="#A78BFA"/>
+          </linearGradient>
+        </defs>
+        <rect x="6" y="6" width="116" height="116" rx="26" fill="#0F172A" stroke="url(#g5)" stroke-width="4.5"/>
+        <rect x="26" y="28" width="34" height="30" rx="6" fill="#38BDF8"/>
+        <rect x="68" y="28" width="34" height="30" rx="6" fill="#34D399"/>
+        <rect x="26" y="66" width="22" height="34" rx="6" fill="#FBBF24"/>
+        <rect x="53" y="66" width="22" height="34" rx="6" fill="#F472B6"/>
+        <rect x="80" y="66" width="22" height="34" rx="6" fill="#A78BFA"/>
+      </svg>
+
+      <div id="finalTitle">
+        <div class="h1">Win Dev Ops Suite</div>
+        <div class="sub">One read-only triage &middot; Five specialist skills</div>
+      </div>
+
+      <div class="runtime-row">
+        <div class="rt-pill" id="rt0"><span class="rt-name">Antigravity</span></div>
+        <div class="rt-pill" id="rt1"><span class="rt-name">OpenAI Codex</span></div>
+        <div class="rt-pill" id="rt2"><span class="rt-name">Claude Code</span></div>
+        <div class="rt-pill" id="rt3"><span class="rt-name">skills.sh</span></div>
+      </div>
+
+      <div class="install-box" id="installBox">
+        <span class="prompt">PS&gt;</span><span id="installTyped"></span><span class="cursor" id="installCursor"></span>
+      </div>
+
+      <div class="footer-url" id="footerUrl">github.com/yuwen773/win-dev-ops &middot; MIT License</div>
+    </div>
+  </section>
+
+  <!-- Bottom Timeline -->
+  <div class="timeline-track"><div class="timeline-fill" id="timelineFill"></div></div>
+</div>
+
+<script>
+  const TOTAL_DURATION = 28.0;
+
+  function clamp(v, a = 0, b = 1) { return Math.max(a, Math.min(b, v)); }
+  function seg(t, t0, t1) { return clamp((t - t0) / (t1 - t0), 0, 1); }
+  function easeOutCubic(x) { return 1 - Math.pow(1 - clamp(x), 3); }
+  function easeOutBack(x) {
+    const c1 = 1.45, c3 = c1 + 1;
+    const p = clamp(x);
+    return 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+  }
+  function easeInOutQuad(x) {
+    const p = clamp(x);
+    return p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+  }
+
+  function actEnvelope(t, start, end, fadeIn = 0.35, fadeOut = 0.35) {
+    if (t < start - 0.05 || t > end + 0.05) return 0;
+    const a = seg(t, start, start + fadeIn);
+    const b = 1 - seg(t, end - fadeOut, end);
+    return Math.min(easeOutCubic(a), easeOutCubic(b));
+  }
+
+  function setCardIn(el, p, dy = 26, scaleFrom = 0.96) {
+    const e = easeOutCubic(p);
+    el.style.opacity = e;
+    el.style.transform = `translateY(${(1 - e) * dy}px) scale(${scaleFrom + (1 - scaleFrom) * e})`;
+  }
+
+  const INSTALL_CMD = 'npx skills add yuwen773/win-dev-ops';
+
+  window.renderAt = function(t) {
+    // 1. Ambient aurora drift + timeline bar
+    document.getElementById('orb1').style.transform = `translate(${Math.sin(t * 0.45) * 40}px, ${Math.cos(t * 0.35) * 30}px)`;
+    document.getElementById('orb2').style.transform = `translate(${Math.cos(t * 0.40) * -45}px, ${Math.sin(t * 0.30) * 35}px)`;
+    document.getElementById('orb3').style.transform = `translate(${Math.sin(t * 0.55) * 30}px, ${Math.cos(t * 0.50) * -25}px)`;
+    document.getElementById('timelineFill').style.width = `${clamp(t / TOTAL_DURATION) * 100}%`;
+
+    // Active top pill
+    const activeAct = t < 4.5 ? 0 : t < 12.0 ? 1 : t < 16.5 ? 2 : t < 22.5 ? 3 : 4;
+    for (let i = 0; i < 5; i++) {
+      document.getElementById('pill' + i).classList.toggle('active', i === activeAct);
+    }
+
+    // ================= ACT 1 (0.0 - 4.5s) =================
+    const a1 = document.getElementById('act1');
+    const a1Op = actEnvelope(t, 0.0, 4.55, 0.25, 0.35);
+    a1.style.opacity = a1Op;
+    if (a1Op > 0) {
+      const collapse = easeInOutQuad(seg(t, 3.15, 3.65));
+      const headEl = document.getElementById('act1Head');
+      headEl.style.opacity = easeOutCubic(seg(t, 0.05, 0.55)) * (1 - collapse);
+      headEl.style.transform = `translateY(${(1 - easeOutCubic(seg(t, 0.05, 0.55))) * 18 - collapse * 22}px)`;
+
+      for (let i = 0; i < 5; i++) {
+        const card = document.getElementById('pain' + i);
+        const enter = easeOutBack(seg(t, 0.35 + i * 0.28, 0.95 + i * 0.28));
+        const shake = t > (1.8 + i * 0.15) && t < 3.15 ? Math.sin(t * 28 + i * 1.7) * 1.2 : 0;
+        const op = clamp(enter) * (1 - collapse);
+        const sc = (0.90 + 0.10 * enter) * (1 - collapse * 0.22);
+        card.style.opacity = op;
+        card.style.transform = `translate(${shake}px, ${(1 - enter) * 28}px) scale(${sc})`;
+      }
+
+      const cta = document.getElementById('act1Cta');
+      const ctaIn = easeOutCubic(seg(t, 3.45, 3.95));
+      cta.style.opacity = ctaIn;
+      cta.style.transform = `scale(${0.92 + 0.08 * ctaIn})`;
+    }
+
+    // ================= ACT 2 (4.5 - 12.0s) =================
+    const a2 = document.getElementById('act2');
+    const a2Op = actEnvelope(t, 4.45, 12.05, 0.35, 0.35);
+    a2.style.opacity = a2Op;
+    if (a2Op > 0) {
+      setCardIn(document.getElementById('triageTerm'), seg(t, 4.5, 4.95), 16, 0.98);
+      for (let i = 0; i < 5; i++) {
+        const pc = document.getElementById('pc' + i);
+        setCardIn(pc, seg(t, 5.05 + i * 0.35, 5.7 + i * 0.35), 24, 0.95);
+      }
+      setCardIn(document.getElementById('handoffBar'), seg(t, 7.05, 7.6), 16, 0.98);
+    }
+
+    // ================= ACT 3 (12.0 - 16.5s) =================
+    const a3 = document.getElementById('act3');
+    const a3Op = actEnvelope(t, 11.95, 16.55, 0.35, 0.35);
+    a3.style.opacity = a3Op;
+    if (a3Op > 0) {
+      setCardIn(document.getElementById('act3Head'), seg(t, 12.0, 12.55), 18, 0.98);
+      const beamP = easeInOutQuad(seg(t, 12.65, 14.3));
+      document.getElementById('pipeBeam').style.width = `${beamP * 100}%`;
+
+      for (let i = 0; i < 3; i++) {
+        const st = document.getElementById('st' + i);
+        setCardIn(st, seg(t, 12.55 + i * 0.45, 13.2 + i * 0.45), 24, 0.96);
+        st.classList.toggle('lit', t >= 12.9 + i * 0.55);
+      }
+    }
+
+    // ================= ACT 4 (16.5 - 22.5s) =================
+    const a4 = document.getElementById('act4');
+    const a4Op = actEnvelope(t, 16.45, 22.55, 0.35, 0.35);
+    a4.style.opacity = a4Op;
+    if (a4Op > 0) {
+      setCardIn(document.getElementById('act4Head'), seg(t, 16.5, 17.0), 18, 0.98);
+      setCardIn(document.getElementById('javaProof'), seg(t, 16.9, 17.55), 24, 0.96);
+      setCardIn(document.getElementById('javaRestored'), seg(t, 17.4, 17.95), 10, 1.0);
+      setCardIn(document.getElementById('supportingProof'), seg(t, 18.05, 18.7), 20, 0.97);
+    }
+
+    // ================= ACT 5 (22.5 - 28.0s) =================
+    const a5 = document.getElementById('act5');
+    const a5Op = actEnvelope(t, 22.45, 28.5, 0.40, 0.01);
+    a5.style.opacity = a5Op;
+    if (a5Op > 0) {
+      const lIn = easeOutBack(seg(t, 22.55, 23.15));
+      const logo = document.getElementById('finalLogo');
+      logo.style.opacity = clamp(lIn);
+      logo.style.transform = `scale(${0.75 + 0.25 * lIn})`;
+
+      setCardIn(document.getElementById('finalTitle'), seg(t, 22.75, 23.35), 18, 0.97);
+
+      for (let i = 0; i < 4; i++) {
+        const rt = document.getElementById('rt' + i);
+        setCardIn(rt, seg(t, 23.1 + i * 0.14, 23.6 + i * 0.14), 16, 0.95);
+        rt.classList.toggle('glow', t >= 23.6 + i * 0.14);
+      }
+
+      setCardIn(document.getElementById('installBox'), seg(t, 23.25, 23.65), 18, 0.97);
+      const nChars = Math.floor(seg(t, 23.5, 24.5) * INSTALL_CMD.length);
+      document.getElementById('installTyped').textContent = INSTALL_CMD.slice(0, nChars);
+      document.getElementById('installCursor').style.opacity = (Math.floor(t * 2.5) % 2 === 0) ? 1 : 0.15;
+
+      setCardIn(document.getElementById('footerUrl'), seg(t, 24.0, 24.5), 10, 1.0);
+    }
+  };
+
+  // Default preview frame at Act 2 if opened directly in a browser
+  window.renderAt(8.0);
+</script>
+</body>
+</html>

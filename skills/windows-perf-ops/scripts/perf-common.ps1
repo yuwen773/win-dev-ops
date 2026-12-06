@@ -60,6 +60,19 @@ function Write-Utf8Bom {
     [System.IO.File]::WriteAllText($Path, $Text, $enc)
 }
 
+function Write-Utf8NoBom {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Text
+    )
+    $parent = Split-Path -Path $Path -Parent
+    if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+        New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    }
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $Text, $enc)
+}
+
 function Read-JsonFile {
     param([Parameter(Mandatory = $true)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) {
@@ -318,11 +331,42 @@ function Test-ActionIsSafe {
     if ($script:BlockedSnakeOilTypes -contains $t.ToLowerInvariant()) {
         throw "SAFETY GUARD: Refused snake-oil / high-risk action type '$t'. windows-perf-ops never applies cargo-cult registry boosters or working-set cleaners."
     }
-    if ($t -eq 'set_service_manual') {
-        $svcName = [string]$Action.service_name
-        foreach ($prot in $script:ProtectedServices) {
-            if ($svcName -ieq $prot) {
-                throw "SAFETY GUARD: Refused to alter protected OS/security service '$svcName'."
+    switch ($t.ToLowerInvariant()) {
+        'set_service_manual' {
+            $svcName = [string]$Action.service_name
+            foreach ($prot in $script:ProtectedServices) {
+                if ($svcName -ieq $prot) {
+                    throw "SAFETY GUARD: Refused to alter protected OS/security service '$svcName'."
+                }
+            }
+            if ($svcName -notmatch '^[A-Za-z0-9_.\- ]{1,256}$') {
+                throw "SAFETY GUARD: Invalid service_name '$svcName'."
+            }
+        }
+        'disable_scheduled_task' {
+            if ([string]$Action.task_path -notmatch '^\\[^"]*$' -or [string]$Action.task_name -notmatch '^[^\\/:*?"<>|\r\n]{1,256}$') {
+                throw "SAFETY GUARD: Invalid scheduled task path/name."
+            }
+        }
+        'set_power_idle_timeout' {
+            $seconds = $Action.seconds
+            if ($null -eq $seconds -or [int]$seconds -lt 0 -or [int]$seconds -gt 86400) {
+                throw "SAFETY GUARD: Power idle timeout seconds must be between 0 and 86400."
+            }
+            if ([string]$Action.subgroup -notmatch '^SUB_[A-Z0-9_]+$' -or [string]$Action.setting -notmatch '^[A-Z0-9_]+$') {
+                throw "SAFETY GUARD: Invalid power subgroup/setting alias."
+            }
+        }
+        'disable_wake_device' {
+            $device = [string]$Action.device_name
+            if ([string]::IsNullOrWhiteSpace($device) -or $device.Length -gt 512 -or $device -match '[\r\n]') {
+                throw "SAFETY GUARD: Invalid wake device name."
+            }
+        }
+        'set_wslconfig' {
+            $content = [string]$Action.content
+            if ($content.Length -gt 65536 -or $content -match "`0") {
+                throw "SAFETY GUARD: .wslconfig content is too large or contains NUL bytes."
             }
         }
     }

@@ -58,7 +58,7 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
 1. Load [env-diagnosis-playbook.md](./references/env-diagnosis-playbook.md) for Windows PATH precedence, `APPEXECLINK` reparse internals, `REG_EXPAND_SZ` rules, and encoding guardrails.
 2. Run [env-audit.ps1](./scripts/env-audit.ps1) to capture the **Before** JSON baseline:
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\env-audit.ps1" -OutJson "<TEMP>\env_before.json"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\env-audit.ps1" -OutJson "<TEMP>\env_before.json"
    ```
    Collects 100% read-only without Admin:
    - **Locale & Encoding**: OS build, `SystemACP`/`OEMCP`, `PYTHONUTF8`, PS 5.1/7 & ExecutionPolicy, profiles.
@@ -73,14 +73,14 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
 1. Construct a declarative JSON plan per [plan-schema.md](./references/plan-schema.md) containing only user-approved items.
 2. Run default **Dry-Run** preview (0 mutations):
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-env-plan.ps1" -PlanPath "<PLAN_JSON>"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-env-plan.ps1" -PlanPath "<PLAN_JSON>"
    ```
 3. Confirm exact Dry-Run actions, privilege split, and rollback coverage via `AskUserQuestion`.
 
 ### Stage 3: Split-Privilege Execution & Single UAC Launcher
 Run with both authorization switches after explicit approval:
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-env-plan.ps1" -PlanPath "<PLAN_JSON>" -Execute -ConfirmedByUser
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-env-plan.ps1" -PlanPath "<PLAN_JSON>" -Execute -ConfirmedByUser
 ```
 - User-plane actions apply immediately and generate `<runDir>\undo.ps1`.
 - Machine-plane actions package into `<runDir>\run_admin_env.cmd` + `<runDir>\run_undo_admin.cmd`.
@@ -89,11 +89,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-
 ### Stage 4: 12-Metric Verification, Drift Diff & Sanitized Baseline Export
 1. Capture the **After** snapshot with `-RefreshProcessEnv` (so stale inherited IDE `PATH` does not mask Registry updates) and compare:
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\env-audit.ps1" -RefreshProcessEnv -OutJson "<TEMP>\env_after.json"
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\compare-env.ps1" -BeforeJson "<TEMP>\env_before.json" -AfterJson "<TEMP>\env_after.json"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\env-audit.ps1" -RefreshProcessEnv -OutJson "<TEMP>\env_after.json"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\compare-env.ps1" -BeforeJson "<TEMP>\env_before.json" -AfterJson "<TEMP>\env_after.json"
    ```
 2. Optionally export a fail-closed redacted baseline bundle for drift tracking or guided workstation rebuilds:
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\export-baseline.ps1" -OutDir "<OUT_DIR>"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\export-baseline.ps1" -OutDir "<OUT_DIR>"
    ```
    (Pass `-SkipWinget` for fast offline/CI exports; post-export secret self-check automatically deletes any file matching secret token prefixes.)

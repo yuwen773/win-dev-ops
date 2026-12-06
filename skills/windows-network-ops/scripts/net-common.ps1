@@ -6,11 +6,82 @@
 $script:Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 $script:VirtualNicPattern = 'Virtual|Hyper-V|VMware|VirtualBox|TAP|TUN|Wintun|sing-tun|WireGuard|Tailscale|ZeroTier|Bluetooth|Loopback|Pseudo|Npcap|KM-TEST|RAS|WAN Miniport'
 
+# Native Windows tools (netsh/arp/ping/tracert) emit localized text in either the
+# console code page or UTF-8 depending on the terminal. PowerShell's own decoder
+# guesses wrong in redirected/CI shells, turning zh-CN text into mojibake. Capture
+# raw bytes and decode strictly as UTF-8 first, falling back to the OEM code page.
+$script:NativeOemEncoding = try {
+    [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
+} catch {
+    [System.Text.Encoding]::Default
+}
+$script:StrictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
+
+function ConvertFrom-NativeOutputBytes {
+    param([byte[]]$Bytes)
+    if (-not $Bytes -or $Bytes.Length -eq 0) { return @() }
+    try {
+        $text = $script:StrictUtf8.GetString($Bytes)
+    } catch {
+        $text = $script:NativeOemEncoding.GetString($Bytes)
+    }
+    return @($text -split "`r?`n")
+}
+
+function Invoke-NativeOemText {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string[]]$ArgumentList = @()
+    )
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $FilePath
+    $psi.Arguments = ($ArgumentList | ForEach-Object {
+        if ([string]$_ -match '\s') { '"' + ([string]$_).Replace('"', '\"') + '"' } else { [string]$_ }
+    }) -join ' '
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $process = [System.Diagnostics.Process]::Start($psi)
+    $outBuffer = [System.IO.MemoryStream]::new()
+    $errBuffer = [System.IO.MemoryStream]::new()
+    try {
+        $outTask = $process.StandardOutput.BaseStream.CopyToAsync($outBuffer)
+        $errTask = $process.StandardError.BaseStream.CopyToAsync($errBuffer)
+        $process.WaitForExit()
+        $null = $outTask.GetAwaiter().GetResult()
+        $null = $errTask.GetAwaiter().GetResult()
+        $lines = @(ConvertFrom-NativeOutputBytes $outBuffer.ToArray())
+        $errLines = @(ConvertFrom-NativeOutputBytes $errBuffer.ToArray() | Where-Object { $_ })
+        if ($errLines.Count -gt 0 -and $process.ExitCode -ne 0) {
+            foreach ($line in $errLines) { [Console]::Error.WriteLine((Protect-NetworkLogText $line)) }
+        }
+        return $lines
+    } finally {
+        $outBuffer.Dispose()
+        $errBuffer.Dispose()
+        $process.Dispose()
+    }
+}
+
+function Protect-NetworkLogText {
+    param([string]$Text)
+
+    # A PAC URL can carry secrets in its path or query as well as its user info.
+    $Text = $Text -replace '(\bAutoConfigURL=)(?=[^\s|])[^\r\n]+?(?=\s+\|\s+|[\r\n]|$)', '$1[CONFIGURED]'
+    # Proxy entries can omit the scheme and WinINET can list several endpoints.
+    $prefix = '\b[a-z][a-z0-9+.-]*://|\b(?:(?:https?|all)_proxy|ProxyServer|https?|ftp|socks\d?h?)=\s*'
+    $userInfo = '(?:(?!;\s*[a-z][a-z0-9+._-]*=)[^\s/?#|])+@'
+    $Text = $Text -replace "(?<prefix>$prefix)$userInfo", '${prefix}[REDACTED]@'
+    # Native tools can print an unlabelled user:password@host endpoint.
+    $Text -replace '(^|\s)[^:/@\s;=]+:[^/\s]*@', '$1[REDACTED]@'
+}
+
 function Write-NetLog {
     param(
         [string]$Text,
         [string]$LogFile
     )
+    $Text = Protect-NetworkLogText $Text
     Write-Host $Text
     if ($LogFile) {
         [System.IO.File]::AppendAllText($LogFile, ($Text + "`r`n"), $script:Utf8NoBom)
@@ -73,7 +144,7 @@ function Get-ActiveTunAdapters {
 }
 
 function Get-CurrentWifiSsid {
-    $lines = @(netsh.exe wlan show interfaces 2>$null)
+    $lines = @(Invoke-NativeOemText -FilePath 'netsh.exe' -ArgumentList @('wlan', 'show', 'interfaces'))
     foreach ($l in $lines) {
         if ($l -match '^\s*SSID\s*:\s*(.+)$' -and $l -notmatch 'BSSID') {
             return $matches[1].Trim()
@@ -88,7 +159,7 @@ function Get-PhysicalGatewayInfo {
         Sort-Object RouteMetric, InterfaceMetric | Select-Object -First 1).NextHop
     $mac = ""
     if ($gw) {
-        $arpLines = @(arp.exe -a $gw 2>$null)
+        $arpLines = @(Invoke-NativeOemText -FilePath 'arp.exe' -ArgumentList @('-a', $gw))
         foreach ($line in $arpLines) {
             if ($line -match ([regex]::Escape($gw) + '\s+([0-9a-fA-F]{2}(?:-[0-9a-fA-F]{2}){5})')) {
                 $mac = $matches[1].ToLower()
@@ -187,12 +258,13 @@ function Clear-UserProxyEnvVars {
     foreach ($k in $keys) {
         $cur = [Environment]::GetEnvironmentVariable($k, 'User')
         if ($null -ne $cur) {
-            $undoLines += "[Environment]::SetEnvironmentVariable('$k', '$cur', 'User')"
+            $literal = $cur.Replace("'", "''")
+            $undoLines += "[Environment]::SetEnvironmentVariable('$k', '$literal', 'User')"
             if ($Execute) {
                 [Environment]::SetEnvironmentVariable($k, $null, 'User')
-                $actions += "[APPLIED] Removed User env $k (was: $cur)"
+                $actions += "[APPLIED] Removed User env $k"
             } else {
-                $actions += "[DRY-RUN] Would remove User env $k (current: $cur)"
+                $actions += "[DRY-RUN] Would remove User env $k"
             }
         }
     }

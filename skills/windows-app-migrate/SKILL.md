@@ -62,7 +62,7 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
    attribution rubric, Tier 1/2/3 classification rules, and Win11 Sparse Appx mechanics.
 2. Run [app-audit.ps1](./scripts/app-audit.ps1) against the target executable or directory:
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\app-audit.ps1" -TargetExe "D:\Apps\TargetApp.exe"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\app-audit.ps1" -TargetExe "D:\Apps\TargetApp.exe"
    ```
    Collects read-only:
    - **Ownership Attribution**: Manifest files (`Uninstall.xml`, `unins*.dat`), PE Authenticode
@@ -94,7 +94,7 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
 1. Run [invoke-app-relocate.ps1](./scripts/invoke-app-relocate.ps1) in default **Dry-Run**
    mode first and present the exact action summary + backup path + UAC notice via `AskUserQuestion`:
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-app-relocate.ps1" -PlanPath .\relocate-plan.json
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-app-relocate.ps1" -PlanPath .\relocate-plan.json
    ```
 2. Only after explicit user approval, run with `-Execute -ConfirmedByUser`:
    - User-mode step runs immediately: snapshots neighbors, exports `.reg` + `.lnk` backups,
@@ -109,7 +109,7 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
 ### Stage 4: Automated Post-Migration Verification & Cold-Launch Test
 1. Run [verify-relocation.ps1](./scripts/verify-relocation.ps1) against the run directory:
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\verify-relocation.ps1" -RunDir "<RUN_DIR>"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\verify-relocation.ps1" -RunDir "<RUN_DIR>"
    ```
    Verifies `Protected Neighbors Diff == 0`, zero target residue in old root, target
    completeness, zero stale refs across manifest/HKLM/HKCU/`.lnk`/Appx/Firewall, and user

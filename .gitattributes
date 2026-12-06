@@ -1,0 +1,2 @@
+skills/** text=auto eol=lf
+scripts/patches/*.patch text eol=lf whitespace=-blank-at-eol,-blank-at-eof

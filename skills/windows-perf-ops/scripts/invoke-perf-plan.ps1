@@ -1,4 +1,4 @@
-#requires -Version 5.1
+#requires -Version 7.0
 <#
 .SYNOPSIS
     Dry-Run-first, authorization-gated, split-privilege Windows 10/11 performance
@@ -22,6 +22,7 @@ param(
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 . (Join-Path $PSScriptRoot 'perf-common.ps1')
+. (Join-Path $PSScriptRoot 'plan-journal.ps1')
 
 $plan = Read-JsonFile -Path $PlanPath
 if (-not $plan.actions -or @($plan.actions).Count -eq 0) {
@@ -127,7 +128,7 @@ if (-not $Execute) {
 # ------------------------------------------------------------------
 $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
 $root = Get-PerfRunsRoot -OverrideRoot $RunsRoot
-$runDir = Join-Path $root ("{0}_{1}" -f $ts, $planName)
+$runDir = Join-Path $root ("{0}_{1}_{2}" -f $ts, $planName, [guid]::NewGuid().ToString('N').Substring(0, 8))
 $backupDir = Join-Path $runDir 'backup'
 $null = New-Item -ItemType Directory -Path $backupDir -Force
 
@@ -137,10 +138,21 @@ $userUndoSteps = New-Object System.Collections.Generic.List[string]
 $adminApplyLines = New-Object System.Collections.Generic.List[string]
 $adminUndoSteps = New-Object System.Collections.Generic.List[string]
 $logLines = New-Object System.Collections.Generic.List[string]
+$commonPath = Join-Path $runDir 'perf-common.ps1'
+$journalPath = Join-Path $runDir 'plan-journal.ps1'
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'perf-common.ps1') -Destination $commonPath
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'plan-journal.ps1') -Destination $journalPath
+$undoUserPath = Join-Path $runDir 'undo.ps1'
+$undoUserHeader = @('#requires -Version 7.0', '$ErrorActionPreference = "Stop"')
+function Protect-PerfStep {
+    Save-PlanUndo -Path $undoUserPath -Header $undoUserHeader -Steps $userUndoSteps.ToArray()
+    Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status 'PREPARED'
+}
 
 function Add-RunLog([string]$Msg) {
     $line = "[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $Msg
     $logLines.Add($line)
+    Write-AtomicPlanText -Path (Join-Path $runDir 'run.log') -Text ($logLines -join [Environment]::NewLine)
     Write-Output $line
 }
 
@@ -149,53 +161,55 @@ Add-RunLog "Run directory: $runDir"
 # ------------------------------------------------------------------
 # 5. Execute User-Mode Actions Immediately
 # ------------------------------------------------------------------
+$userStep = 0
 foreach ($act in $userActions) {
+    $userStep++
     $t = [string]$act.type
-    if ($t -eq 'disable_startup_hkcu') {
-        $regPath = if ($act.registry_root) { [string]$act.registry_root } else { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' }
-        $name = [string]$act.entry_name
-        if (-not (Test-Path -LiteralPath $regPath)) {
-            $null = New-Item -Path $regPath -Force
-        }
-        $existingProp = Get-ItemProperty -LiteralPath $regPath -Name $name -ErrorAction SilentlyContinue
-        if ($existingProp -and $null -ne $existingProp.$name) {
-            $oldBytes = [byte[]]$existingProp.$name
-            $oldB64 = [Convert]::ToBase64String($oldBytes)
-            $userUndoSteps.Add("Set-ItemProperty -LiteralPath '$regPath' -Name '$name' -Type Binary -Value ([Convert]::FromBase64String('$oldB64')); Write-Output 'RESTORED StartupApproved: $name'")
+    try {
+        if ($t -eq 'disable_startup_hkcu') {
+            $regPath = if ($act.registry_root) { [string]$act.registry_root } else {
+                'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+            }
+            $name = [string]$act.entry_name
+            $regLiteral = $regPath.Replace("'", "''")
+            $nameLiteral = $name.Replace("'", "''")
+            $exists = Test-Path -LiteralPath $regPath
+            $existingProp = if ($exists) { Get-ItemProperty -LiteralPath $regPath -Name $name -ErrorAction SilentlyContinue }
+            if ($existingProp -and $null -ne $existingProp.$name) {
+                $oldB64 = [Convert]::ToBase64String([byte[]]$existingProp.$name)
+                $userUndoSteps.Add("Set-ItemProperty -LiteralPath '$regLiteral' -Name '$nameLiteral' -Type Binary -Value ([Convert]::FromBase64String('$oldB64'))")
+            } else {
+                $userUndoSteps.Add("if (Get-ItemProperty -LiteralPath '$regLiteral' -Name '$nameLiteral' -ErrorAction SilentlyContinue) { Remove-ItemProperty -LiteralPath '$regLiteral' -Name '$nameLiteral' }")
+            }
+            Protect-PerfStep
+            if (-not $exists) { $null = New-Item -Path $regPath -Force }
+            $disabledBytes = [byte[]]@(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+            Set-ItemProperty -LiteralPath $regPath -Name $name -Type Binary -Value $disabledBytes
+            Add-RunLog "USER OK: Disabled StartupApproved entry '$name'"
         } else {
-            $userUndoSteps.Add("Remove-ItemProperty -LiteralPath '$regPath' -Name '$name' -ErrorAction SilentlyContinue; Write-Output 'REMOVED StartupApproved override: $name'")
+            $cfgPath = if ($act.wslconfig_path) { [string]$act.wslconfig_path } else { Join-Path $env:USERPROFILE '.wslconfig' }
+            $cfgLiteral = $cfgPath.Replace("'", "''")
+            $bakFile = Join-Path $backupDir "wslconfig-$userStep.bak"
+            $bakLiteral = $bakFile.Replace("'", "''")
+            if (Test-Path -LiteralPath $cfgPath) {
+                Copy-Item -LiteralPath $cfgPath -Destination $bakFile
+                $userUndoSteps.Add("Copy-Item -LiteralPath '$bakLiteral' -Destination '$cfgLiteral' -Force")
+            } else {
+                $userUndoSteps.Add("if (Test-Path -LiteralPath '$cfgLiteral' -PathType Leaf) { Remove-Item -LiteralPath '$cfgLiteral' -Force }")
+            }
+            Protect-PerfStep
+            Write-AtomicPlanText -Path $cfgPath -Text ([string]$act.content)
+            Add-RunLog "USER OK: Wrote .wslconfig at $cfgPath"
         }
-        $disabledBytes = [byte[]]@(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-        Set-ItemProperty -LiteralPath $regPath -Name $name -Type Binary -Value $disabledBytes
-        Add-RunLog "USER OK: Disabled HKCU StartupApproved entry '$name' at $regPath"
-    }
-    elseif ($t -eq 'set_wslconfig') {
-        $cfgPath = if ($act.wslconfig_path) { [string]$act.wslconfig_path } else { Join-Path $env:USERPROFILE '.wslconfig' }
-        $bakFile = Join-Path $backupDir 'wslconfig.bak'
-        if (Test-Path -LiteralPath $cfgPath) {
-            Copy-Item -LiteralPath $cfgPath -Destination $bakFile -Force
-            $userUndoSteps.Add("Copy-Item -LiteralPath '$bakFile' -Destination '$cfgPath' -Force; Write-Output 'RESTORED .wslconfig'")
-        } else {
-            $userUndoSteps.Add("Remove-Item -LiteralPath '$cfgPath' -Force -ErrorAction SilentlyContinue; Write-Output 'REMOVED created .wslconfig'")
-        }
-        $content = [string]$act.content
-        [System.IO.File]::WriteAllText($cfgPath, $content, (New-Object System.Text.UTF8Encoding($false)))
-        Add-RunLog "USER OK: Wrote .wslconfig at $cfgPath"
+        Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status 'APPLIED'
+    } catch {
+        Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status 'FAILED'
+        throw
     }
 }
-
-# Write LIFO user undo.ps1
-$userUndoOut = New-Object System.Collections.Generic.List[string]
-$userUndoOut.Add('#requires -Version 5.1')
-$userUndoOut.Add('$ErrorActionPreference = "Continue"')
-$userUndoOut.Add('Write-Output "=== Windows Perf Ops: User-Mode LIFO Undo ==="')
-for ($i = $userUndoSteps.Count - 1; $i -ge 0; $i--) {
-    $userUndoOut.Add($userUndoSteps[$i])
+if (-not (Test-Path -LiteralPath $undoUserPath)) {
+    Save-PlanUndo -Path $undoUserPath -Header $undoUserHeader -Steps @()
 }
-$userUndoOut.Add('Write-Output "User-Mode Undo Complete."')
-$undoUserPath = Join-Path $runDir 'undo.ps1'
-Write-Utf8Bom -Path $undoUserPath -Text ($userUndoOut -join "`r`n")
-Add-RunLog "Generated user undo script: $undoUserPath"
 
 # ------------------------------------------------------------------
 # 6. Build Single Elevated Admin Script + Pre-Generated LIFO undo_admin.ps1
@@ -207,11 +221,13 @@ $undoAdminPath = Join-Path $runDir 'undo_admin.ps1'
 $undoAdminCmdPath = Join-Path $runDir 'run_undo_admin.cmd'
 
 if ($adminActions.Count -gt 0) {
-    $commonPath = Join-Path $PSScriptRoot 'perf-common.ps1'
-    $adminApplyLines.Add('#requires -Version 5.1')
-    $adminApplyLines.Add('$ErrorActionPreference = "Continue"')
+    $null = New-Item -ItemType Directory -Path (Join-Path $runDir 'admin-steps')
+    $adminApplyLines.Add('#requires -Version 7.0')
+    $adminApplyLines.Add('$ErrorActionPreference = "Stop"')
+    $adminApplyLines.Add('$PSNativeCommandUseErrorActionPreference = $true')
     $adminApplyLines.Add('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8')
     $adminApplyLines.Add(". '$commonPath'")
+    $adminApplyLines.Add(". '$journalPath'")
     $adminApplyLines.Add("Start-Transcript -Path '$adminLogPath' -Force | Out-Null")
     $adminApplyLines.Add('if (-not (Test-IsAdministrator)) { Write-Host "ERROR: Must run as Administrator." -ForegroundColor Red; Stop-Transcript | Out-Null; exit 1 }')
 
@@ -227,7 +243,11 @@ if ($adminActions.Count -gt 0) {
         }
     }
 
+    $adminStep = 0
     foreach ($act in $adminActions) {
+        $adminStep++
+        $applyStart = $adminApplyLines.Count
+        $undoStart = $adminUndoSteps.Count
         $t = [string]$act.type
         if ($t -eq 'set_power_overlay') {
             $targetGuid = Resolve-OverlayGuid ([string]$act.target_overlay)
@@ -239,9 +259,10 @@ if ($adminActions.Count -gt 0) {
 
             $adminApplyLines.Add("Initialize-WinPerfNativeTypes")
             $adminApplyLines.Add("`$g = [Guid]::Parse('$targetGuid'); `$rc = [WinPerfOpsNative]::PowerSetActiveOverlayScheme([ref]`$g)")
-            $adminApplyLines.Add("Write-Output ('ADMIN OK: Power Overlay $scope -> $targetGuid (API rc=' + `$rc + ')')")
+            $adminApplyLines.Add("if (`$rc -ne 0) { throw 'Power overlay API failed' }")
+            $adminApplyLines.Add("Write-Output 'ADMIN OK: Power Overlay $scope -> $targetGuid'")
 
-            $adminUndoSteps.Add("Initialize-WinPerfNativeTypes; `$g = [Guid]::Parse('$priorVal'); `$rc = [WinPerfOpsNative]::PowerSetActiveOverlayScheme([ref]`$g); Write-Output ('RESTORED Power Overlay $scope -> $priorVal (API rc=' + `$rc + ')')")
+            $adminUndoSteps.Add("Initialize-WinPerfNativeTypes; `$g = [Guid]::Parse('$priorVal'); `$rc = [WinPerfOpsNative]::PowerSetActiveOverlayScheme([ref]`$g); if (`$rc -ne 0) { throw 'Power overlay restore failed' }")
         }
         elseif ($t -eq 'set_power_idle_timeout') {
             $scope = if ($act.power_source) { ([string]$act.power_source).ToUpperInvariant() } else { 'AC' }
@@ -250,6 +271,7 @@ if ($adminActions.Count -gt 0) {
             $sec = [int]$act.seconds
             $prior = Get-PowerIdleSeconds -SubgroupAlias $sub -SettingAlias $set
             $priorSec = if ($scope -eq 'DC') { $prior.DcSeconds } else { $prior.AcSeconds }
+            if ($null -eq $priorSec) { throw "Could not read the previous $sub/$set timeout." }
             $pcCmd = if ($scope -eq 'DC') { '/setdcvalueindex' } else { '/setacvalueindex' }
 
             $adminApplyLines.Add("powercfg $pcCmd SCHEME_CURRENT $sub $set $sec")
@@ -261,7 +283,11 @@ if ($adminActions.Count -gt 0) {
             }
         }
         elseif ($t -eq 'disable_wake_device') {
-            $dev = ([string]$act.device_name).Replace("'", "''")
+            $device = [string]$act.device_name
+            $wakeDevices = @(powercfg /devicequery wake_armed)
+            if ($LASTEXITCODE -ne 0) { throw 'Could not back up wake-armed devices.' }
+            if ($wakeDevices.Trim() -notcontains $device) { continue }
+            $dev = $device.Replace("'", "''")
             $adminApplyLines.Add("powercfg /devicedisablewake '$dev'")
             $adminApplyLines.Add("Write-Output 'ADMIN OK: Disabled wake_armed for $dev'")
             $adminUndoSteps.Add("powercfg /deviceenablewake '$dev'; Write-Output 'RESTORED wake_armed for $dev'")
@@ -271,8 +297,7 @@ if ($adminActions.Count -gt 0) {
             $stopNow = if ($null -eq $act.stop_now) { $true } else { [bool]$act.stop_now }
             $svcObj = Get-CimInstance Win32_Service -Filter ("Name='" + ([string]$act.service_name).Replace("'", "''") + "'") -ErrorAction SilentlyContinue
             if (-not $svcObj) {
-                Add-RunLog "WARN: Service '$svcName' not found; skipping."
-                continue
+                throw "Could not back up service '$svcName'."
             }
             $priorState = [string]$svcObj.State
             $priorMode = [string]$svcObj.StartMode
@@ -286,13 +311,13 @@ if ($adminActions.Count -gt 0) {
 
             $adminApplyLines.Add("& sc.exe config `"$svcName`" start= demand | Out-Null")
             if ($stopNow) {
-                $adminApplyLines.Add("Stop-Service -Name '$svcName' -Force -ErrorAction SilentlyContinue")
+                $adminApplyLines.Add("Stop-Service -Name '$svcName' -Force")
             }
             $adminApplyLines.Add("Write-Output 'ADMIN OK: Service $svcName -> Manual (was $priorMode/$priorState)'")
 
             $undoSvc = "& sc.exe config `"$svcName`" start= $scPrior | Out-Null"
             if ($priorState -eq 'Running') {
-                $undoSvc += "; Start-Service -Name '$svcName' -ErrorAction SilentlyContinue"
+                $undoSvc += "; Start-Service -Name '$svcName'"
             }
             $undoSvc += "; Write-Output 'RESTORED Service $svcName -> $scPrior ($priorState)'"
             $adminUndoSteps.Add($undoSvc)
@@ -302,14 +327,13 @@ if ($adminActions.Count -gt 0) {
             $tn = ([string]$act.task_name).Replace("'", "''")
             $taskObj = Get-ScheduledTask -TaskPath ([string]$act.task_path) -TaskName ([string]$act.task_name) -ErrorAction SilentlyContinue
             if (-not $taskObj) {
-                Add-RunLog "WARN: ScheduledTask '$tp$tn' not found; skipping."
-                continue
+                throw "Could not back up scheduled task '$tp$tn'."
             }
             $wasEnabled = ($taskObj.State -ne 'Disabled')
-            $adminApplyLines.Add("Disable-ScheduledTask -TaskPath '$tp' -TaskName '$tn' -ErrorAction SilentlyContinue | Out-Null")
+            $adminApplyLines.Add("Disable-ScheduledTask -TaskPath '$tp' -TaskName '$tn' | Out-Null")
             $adminApplyLines.Add("Write-Output 'ADMIN OK: Disabled ScheduledTask $tp$tn'")
             if ($wasEnabled) {
-                $adminUndoSteps.Add("Enable-ScheduledTask -TaskPath '$tp' -TaskName '$tn' -ErrorAction SilentlyContinue | Out-Null; Write-Output 'RESTORED ScheduledTask $tp$tn'")
+                $adminUndoSteps.Add("Enable-ScheduledTask -TaskPath '$tp' -TaskName '$tn' | Out-Null; Write-Output 'RESTORED ScheduledTask $tp$tn'")
             }
         }
         elseif ($t -eq 'admin_deep_audit') {
@@ -322,6 +346,7 @@ if ($adminActions.Count -gt 0) {
             $adminApplyLines.Add("try { Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | ForEach-Object { '{0}={1}C' -f `$_.InstanceName, [math]::Round((`$_.CurrentTemperature/10)-273.15,1) } | Out-File -FilePath '$deepDir\thermals.txt' -Encoding UTF8 } catch { 'Thermal WMI unavailable: ' + `$_.Exception.Message | Out-File -FilePath '$deepDir\thermals.txt' -Encoding UTF8 }")
             $adminApplyLines.Add("Write-Output 'ADMIN OK: Deep read-only audit saved under $deepDir'")
         }
+        Register-GeneratedPlanStep -Apply $adminApplyLines -Undo $adminUndoSteps -ApplyStart $applyStart -UndoStart $undoStart -Index $adminStep -Type $t
     }
 
     $adminApplyLines.Add('Write-Output "=== ADMIN APPLY COMPLETE ==="')
@@ -330,17 +355,14 @@ if ($adminActions.Count -gt 0) {
 
     # Build LIFO undo_admin.ps1
     $undoAdminOut = New-Object System.Collections.Generic.List[string]
-    $undoAdminOut.Add('#requires -Version 5.1')
-    $undoAdminOut.Add('$ErrorActionPreference = "Continue"')
+    $undoAdminOut.Add('#requires -Version 7.0')
+    $undoAdminOut.Add('$ErrorActionPreference = "Stop"')
+    $undoAdminOut.Add('$PSNativeCommandUseErrorActionPreference = $true')
     $undoAdminOut.Add('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8')
     $undoAdminOut.Add(". '$commonPath'")
     $undoAdminOut.Add('if (-not (Test-IsAdministrator)) { Write-Host "ERROR: Must run as Administrator." -ForegroundColor Red; exit 1 }')
     $undoAdminOut.Add('Write-Output "=== Windows Perf Ops: Admin LIFO Undo ==="')
-    for ($i = $adminUndoSteps.Count - 1; $i -ge 0; $i--) {
-        $undoAdminOut.Add($adminUndoSteps[$i])
-    }
-    $undoAdminOut.Add('Write-Output "Admin LIFO Undo Complete."')
-    Write-Utf8Bom -Path $undoAdminPath -Text ($undoAdminOut -join "`r`n")
+    Save-PlanUndo -Path $undoAdminPath -Header $undoAdminOut.ToArray() -Steps $adminUndoSteps.ToArray()
 
     $launcherScript = Join-Path $PSScriptRoot 'new-admin-launcher.ps1'
     if (Test-IsAdministrator) {

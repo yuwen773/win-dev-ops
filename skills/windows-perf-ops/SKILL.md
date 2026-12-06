@@ -74,7 +74,7 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
    attribution, kernel Pool Tag decoding, Power Overlay GUIDs, S0ix rules, and privilege boundaries.
 2. Run [perf-audit.ps1](./scripts/perf-audit.ps1) and capture the **Before** JSON baseline:
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\perf-audit.ps1" -OutJson "<TEMP>\perf_before.json"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\perf-audit.ps1" -OutJson "<TEMP>\perf_before.json"
    ```
    Collects 100% read-only without requiring Admin:
    - **Host & Privilege**: `IsAdmin`, OS build, `System`/`UI` locales, CPU/GPUs, AC/DC status, uptime.
@@ -89,17 +89,27 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
      enabled non-Microsoft Scheduled Tasks, `Kernel-Power` ID 507 S0ix exits (7d), and
      provider-scoped `Kernel-Processor-Power` ID 37 throttle events (7d).
    - **Security Center AV**: `root/SecurityCenter2` active AV check before touching Defender cmdlets.
+   - **Restricted shells**: If CIM access is denied, use the available native memory and power
+     readings. Report `unavailable_probes` and treat null metrics as unobserved.
 3. Present ranked P0/P1/P2 findings and **STOP** — use `AskUserQuestion` to let the user select
    remediation items (always verifying remote-control / unattended-agent needs before proposing
    network wake disarm or sleep timeout changes).
 
 ### Stage 2: Build Reversible Plan & Dry-Run Preview
+0. Generate a draft plan from the audit's machine-readable `structured_findings`. Only
+   `remediation_class: automatic` findings become actions; `manual` findings are listed under
+   `skipped_findings` and their review-only candidates stay in the audit JSON:
+   ```powershell
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\plan-from-audit.ps1" -AuditPath "<TEMP>\perf_before.json" -OutPlan "<PLAN_JSON>"
+   ```
+   Review and trim the draft before proceeding. Never convert manual service/task candidates
+   into actions without an explicit user selection.
 1. Construct a structured JSON plan per [plan-schema.md](./references/plan-schema.md) targeting
    only user-selected items. Optionally include `admin_deep_audit` to collect `powercfg /sleepstudy`,
    `/requests`, `/waketimers`, and thermal zones inside the same single UAC prompt.
 2. Run default **Dry-Run** preview (zero mutations):
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-perf-plan.ps1" -PlanPath "<PLAN_JSON>"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-perf-plan.ps1" -PlanPath "<PLAN_JSON>"
    ```
 3. Present the exact Dry-Run action list, side effects, and rollback coverage via `AskUserQuestion`
    for explicit imperative execution approval.
@@ -107,7 +117,7 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
 ### Stage 3: Split-Privilege Authorized Execution & Single UAC Launcher
 After explicit approval, run with both authorization switches:
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-perf-plan.ps1" -PlanPath "<PLAN_JSON>" -Execute -ConfirmedByUser
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-perf-plan.ps1" -PlanPath "<PLAN_JSON>" -Execute -ConfirmedByUser
 ```
 - User-mode actions execute immediately and generate `<runDir>\undo.ps1`.
 - Elevated actions package into `<runDir>\run_admin_perf.cmd` (plus `<runDir>\run_undo_admin.cmd`).
@@ -117,8 +127,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-
 ### Stage 4: 12-Metric Before/After Quantified Verification
 1. Capture the **After** JSON snapshot and generate the quantified delta table:
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\perf-audit.ps1" -OutJson "<TEMP>\perf_after.json"
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\compare-perf.ps1" -BeforeJson "<TEMP>\perf_before.json" -AfterJson "<TEMP>\perf_after.json"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\perf-audit.ps1" -OutJson "<TEMP>\perf_after.json"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\compare-perf.ps1" -BeforeJson "<TEMP>\perf_before.json" -AfterJson "<TEMP>\perf_after.json"
    ```
 2. If `admin_deep_audit` ran, inspect `<runDir>\deep_audit\power_requests.txt`, `wake_timers.txt`,
    `thermals.txt`, and `sleepstudy.xml` to surface hidden `SYSTEM` sleep blockers or battery drain.

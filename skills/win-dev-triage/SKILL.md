@@ -36,7 +36,13 @@ highest-priority specialist skill for deep diagnostics and reversible fixes.
    "Wi-Fi jitter"), skip `win-dev-triage` and invoke that specialist directly.
 3. **Zero Heavy Crawls in Triage**:
    Triage never walks full drive trees or runs external speed tests; it samples fast OS signals
-   and reuses `windows-env-ops/scripts/env-audit.ps1` directly to stay under ~15 seconds.
+   and starts `windows-env-ops/scripts/env-audit.ps1` concurrently so it shares the whole
+   `-BudgetSeconds` window (default 25s) instead of running after the other four pillars.
+
+Every pillar reports both a `status` and a `coverage` value (`measured` / `partial` /
+`unavailable` / `skipped`). A `GREEN`/`YELLOW`/`RED` status is only trusted when the pillar
+was actually measured; the scorecard prints a coverage line so an incomplete run is never
+mistaken for an all-green workstation.
 
 ---
 
@@ -44,21 +50,27 @@ highest-priority specialist skill for deep diagnostics and reversible fixes.
 
 Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
 
-### Step 1: Run 15-Second Read-Only 5-Pillar Scorecard
+### Step 1: Run Read-Only 5-Pillar Scorecard (default 25s budget)
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\workstation-triage.ps1" -OutJson "<TEMP>\workstation_triage.json"
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\workstation-triage.ps1" -OutJson "<TEMP>\workstation_triage.json"
 ```
+Pass `-BudgetSeconds <5-120>` to tighten or relax the wall-clock budget. The sibling environment
+audit starts concurrently, so on a warm machine the run typically completes in ~10s; on a cold
+machine the extra headroom prevents a spurious `Environment=UNKNOWN`.
 This collects fast read-only signals across all 5 pillars:
-- **Storage**: Logical fixed drives free GB & % (flags C: < 15 GB or < 10% RED, < 30 GB or < 18% YELLOW).
+- **Storage**: Logical fixed drives free GB & % plus system `pagefile.sys` bloat check (flags C: < 15 GB or < 10% RED, < 30 GB or < 18% YELLOW, and `pagefile.sys >= 16 GB` exceeding physical RAM YELLOW with Perf handoff hint).
 - **Network**: All 4 proxy planes (TUN adapters, WinINET, WinHTTP, User/Machine `*_proxy`), default gateway, and DNS servers.
 - **App Hygiene**: Non-system drive root loose `.exe`/`.dll` scatter check (plus on-demand app boxing readiness).
 - **Performance & Power**: `psapi.dll` `GetPerformanceInfo` (RAM %, Available GB, Commit GB, Kernel Non-Paged Pool GB), AC Power Overlay GUID, and AC Sleep timeout.
 - **Environment & Toolchains**: Reuses sibling `windows-env-ops/scripts/env-audit.ps1` for exact P0/P1/P2 counts (broken toolchains, Store stubs, `LongPathsEnabled`, Developer Mode, `PYTHONUTF8`, dead env vars, with fail-closed secret redaction).
 
 ### Step 2: Present Scorecard & Hand Off via `AskUserQuestion`
-1. Display the 5-pillar **RED / YELLOW / GREEN** scorecard table with concrete evidence per pillar.
-2. **STOP** and use `AskUserQuestion` / `ask_question` to let the user pick which RED/YELLOW pillar
-   (or specialist) to enter next:
+1. Display all five pillars with their reported status and evidence. **RED / YELLOW / GREEN** describe
+   measured results, **UNKNOWN** means essential data was unavailable, and **SKIPPED** means the check
+   was intentionally omitted. Reserve an all-green result for five measured green pillars.
+2. **STOP** and use `AskUserQuestion` / `ask_question` to offer a specialist. Present measured
+   RED/YELLOW findings first, followed by UNKNOWN areas that need verification. If the question tool
+   is unavailable, offer the choices in text and wait for a reply.
    - **Storage** → activate `windows-storage-ops`
    - **Network** → activate `windows-network-ops`
    - **App Hygiene** → activate `windows-app-migrate`

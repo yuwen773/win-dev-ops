@@ -22,7 +22,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $scriptPath = $MyInvocation.MyCommand.Path
-. (Join-Path (Split-Path -Parent $scriptPath) "net-common.ps1")
+. (Join-Path $PSScriptRoot "net-common.ps1")
+. (Join-Path $PSScriptRoot "plan-journal.ps1")
 
 $baseDir    = Join-Path $env:LOCALAPPDATA "windows-network-ops"
 $profileDir = Join-Path $baseDir "profiles"
@@ -36,35 +37,39 @@ $wlanName = $nics.WlanName
 function Get-NicDnsConfig {
     param([string]$Alias)
     if (-not $Alias) { return $null }
-    $adapter = Get-NetAdapter -Name $Alias -ErrorAction SilentlyContinue
-    if (-not $adapter) { return $null }
-    $guid = $adapter.InterfaceGuid
-    $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid"
-    $staticNs = ""
     try {
-        $reg = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
-        if ($reg -and $reg.NameServer) { $staticNs = $reg.NameServer.Trim() }
-    } catch {}
-    $liveDns = @((Get-DnsClientServerAddress -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
-    $mode = if ($staticNs -ne "") { "Static" } else { "DHCP" }
-    $servers = if ($mode -eq "Static") { @($staticNs -split '[,\s]+' | Where-Object { $_ -ne "" }) } else { @() }
-    $ipIf = Get-NetIPInterface -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction SilentlyContinue
-    $dhcpIp = if ($ipIf -and $ipIf.Dhcp -eq "Disabled") { "Static" } else { "DHCP" }
-    $staticIpObj = $null
-    if ($dhcpIp -eq "Static") {
-        $addr = Get-NetIPAddress -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
-        $gw   = (Get-NetRoute -InterfaceAlias $Alias -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue | Select-Object -First 1).NextHop
-        if ($addr) {
-            $staticIpObj = [PSCustomObject]@{ IPAddress = $addr.IPAddress; PrefixLength = $addr.PrefixLength; Gateway = $gw }
+        $adapter = Get-NetAdapter -Name $Alias -ErrorAction Stop
+        $guid = $adapter.InterfaceGuid
+        $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid"
+        $reg = Get-ItemProperty -LiteralPath $regPath -ErrorAction Stop
+        $staticNs = ([string]$reg.NameServer).Trim()
+        $liveDns = @((Get-DnsClientServerAddress -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction Stop).ServerAddresses)
+        $mode = if ($staticNs) { "Static" } else { "DHCP" }
+        $servers = @($staticNs -split '[,\s]+' | Where-Object { $_ })
+        $ipIf = Get-NetIPInterface -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction Stop
+        $dhcpIp = if ($ipIf.Dhcp -eq "Disabled") { "Static" } else { "DHCP" }
+        $addresses = @(Get-NetIPAddress -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction Stop |
+            Select-Object IPAddress, PrefixLength, PrefixOrigin, SuffixOrigin, SkipAsSource)
+        $gateways = @(Get-NetRoute -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction Stop |
+            Where-Object DestinationPrefix -eq '0.0.0.0/0' | Select-Object NextHop, RouteMetric)
+        $staticIpObj = if ($dhcpIp -eq "Static" -and $addresses.Count -gt 0) {
+            [pscustomobject]@{ IPAddress = $addresses[0].IPAddress; PrefixLength = $addresses[0].PrefixLength; Gateway = ($gateways | Select-Object -First 1).NextHop }
         }
-    }
-    return [PSCustomObject]@{
-        InterfaceAlias = $Alias
-        IpMode         = $dhcpIp
-        StaticIp       = $staticIpObj
-        DnsMode        = $mode
-        DnsServers     = $servers
-        LiveDns        = $liveDns
+        [pscustomobject]@{
+            InterfaceAlias = $Alias
+            InterfaceGuid  = $guid
+            InterfaceIndex = $adapter.InterfaceIndex
+            IpMode         = $dhcpIp
+            StaticIp       = $staticIpObj
+            Addresses      = $addresses
+            DefaultRoutes  = $gateways
+            DnsMode        = $mode
+            DnsServers     = $servers
+            LiveDns        = $liveDns
+        }
+    } catch {
+        Write-Warning "IPv4 adapter state unavailable for '$Alias'."
+        return $null
     }
 }
 
@@ -274,26 +279,17 @@ if ($Execute -and -not $ConfirmedByUser) {
 }
 
 $prof = Get-Content -Path $profilePath -Raw -Encoding UTF8 | ConvertFrom-Json
-$ts = Get-Date -Format "yyyyMMdd_HHmmss"
+$ts = "{0}_{1}" -f (Get-Date -Format "yyyyMMdd_HHmmss"), [guid]::NewGuid().ToString("N").Substring(0, 8)
 $logFile   = Join-Path $logDir "profile_switch_$ts.log"
 $latestLog = Join-Path $logDir "profile_switch_latest.log"
 $undoFile  = if ($PreUndoFile) { $PreUndoFile } else { Join-Path $logDir "undo_profile_switch_$ts.ps1" }
 
-# Execute User-scoped HKCU proxy cleanup BEFORE UAC elevation
-$userProxyResult = $null
-if ($prof.ClearProxyEnv -and -not $Elevated) {
-    $userProxyResult = Clear-UserProxyEnvVars -Execute:$Execute
-}
+# Merely inspect current-user proxy values before UAC. Apply after a successful elevation.
+$userProxyResult = if ($prof.ClearProxyEnv -and -not $Elevated) { Clear-UserProxyEnvVars }
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if ($Execute -and $Elevated -and -not $isAdmin) { throw 'The elevated profile runner does not have Administrator privileges.' }
 if ($Execute -and -not $isAdmin) {
-    $seedUndo = @(
-        "# Auto-generated rollback before switching to profile '$($prof.Name)' at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
-        '$ErrorActionPreference = "Continue"'
-    )
-    if ($userProxyResult -and $userProxyResult.UndoLines.Count -gt 0) { $seedUndo += $userProxyResult.UndoLines }
-    [System.IO.File]::WriteAllText($undoFile, ($seedUndo -join "`r`n") + "`r`n", $script:Utf8NoBom)
-
     $argList = @(
         "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$scriptPath`"",
         "-Action", "Switch", "-Name", "`"$Name`"", "-Execute", "-ConfirmedByUser", "-Elevated",
@@ -302,9 +298,16 @@ if ($Execute -and -not $isAdmin) {
     if ($ethName)  { $argList += @("-EthernetName", "`"$ethName`"") }
     if ($wlanName) { $argList += @("-WlanName", "`"$wlanName`"") }
     Write-Host "Requesting Administrator privileges (UAC) to switch network profile to '$Name'..." -ForegroundColor Cyan
-    Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList ($argList -join " ") -Wait
-    if (Test-Path $latestLog) { Get-Content -Path $latestLog -Encoding UTF8 | Write-Host }
-    exit 0
+    $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -Verb RunAs -ArgumentList ($argList -join " ") -Wait -PassThru
+    if ($process.ExitCode -notin @(0, 4)) { exit $process.ExitCode }
+    if ($userProxyResult.UndoLines.Count -gt 0) {
+        $content = [IO.File]::ReadAllText($undoFile)
+        Write-AtomicPlanText -Path $undoFile -Text (('$ErrorActionPreference = "Stop"' + [Environment]::NewLine) +
+            ($userProxyResult.UndoLines -join [Environment]::NewLine) + [Environment]::NewLine + $content)
+        $proxyApply = Clear-UserProxyEnvVars -Execute
+        $proxyApply.Actions | Write-Host
+    }
+    exit $process.ExitCode
 }
 
 Initialize-NetLogFile -LogFile $logFile
@@ -317,67 +320,66 @@ Log "Auto-NICs: Ethernet='$ethName' | WLAN='$wlanName'"
 if ($prof.Description) { Log "Description: $($prof.Description)" }
 Log "============================================================"
 
-$undoLines = if ($PreUndoFile -and (Test-Path $PreUndoFile)) {
-    @(Get-Content -Path $PreUndoFile -Encoding UTF8)
-} else {
-    @(
-        "# Auto-generated rollback before switching to profile '$($prof.Name)' at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
-        '$ErrorActionPreference = "Continue"'
-    )
+$undoHeader = @('#requires -Version 7.0', '$ErrorActionPreference = "Stop"')
+$undoSteps = [System.Collections.Generic.List[string]]::new()
+$ipDeferred = $false
+$snapshotFile = [IO.Path]::ChangeExtension($undoFile, '.ipv4.json')
+$roles = @(@{ Entry = $prof.Ethernet; Alias = $ethName }, @{ Entry = $prof.Wlan; Alias = $wlanName })
+$targets = foreach ($pair in $roles) {
+    if (-not $pair.Entry -or -not $pair.Alias) { continue }
+    $current = Get-NicDnsConfig -Alias $pair.Alias
+    if (-not $current) {
+        if ($Execute) { throw "Cannot switch DNS without an adapter snapshot for '$($pair.Alias)'." }
+        Log "[UNAVAILABLE] $($pair.Alias) could not be inspected."
+        continue
+    }
+    @{ Entry = $pair.Entry; State = $current }
+}
+if ($Execute) {
+    $states = @($targets | ForEach-Object { $_.State })
+    Write-AtomicPlanText -Path $snapshotFile -Text (ConvertTo-Json -InputObject $states -Depth 6)
+    Save-PlanUndo -Path $undoFile -Header $undoHeader -Steps @()
 }
 
-if ($userProxyResult) {
-    foreach ($a in $userProxyResult.Actions) { Log $a }
-    if (-not $PreUndoFile) { $undoLines += $userProxyResult.UndoLines }
-}
-
-# 1. Apply IP & DNS dynamically mapped to discovered physical Ethernet and WLAN
-$roleMap = @(
-    @{ Entry = $prof.Ethernet; Alias = $ethName },
-    @{ Entry = $prof.Wlan;     Alias = $wlanName }
-)
-foreach ($pair in $roleMap) {
-    $entry = $pair.Entry
-    $alias = $pair.Alias
-    if (-not $entry -or -not $alias) { continue }
-    $cur = Get-NicDnsConfig -Alias $alias
-    if (-not $cur) { Log "[SKIP] Adapter '$alias' not found."; continue }
-
-    if ($cur.DnsMode -eq "Static" -and $cur.DnsServers.Count -gt 0) {
-        $j = ($cur.DnsServers | ForEach-Object { "'$_'" }) -join ","
-        $undoLines += "Set-DnsClientServerAddress -InterfaceAlias '$alias' -ServerAddresses @($j)"
+foreach ($target in $targets) {
+    $entry = $target.Entry
+    $cur = $target.State
+    $alias = $cur.InterfaceAlias
+    $aliasLiteral = $alias.Replace("'", "''")
+    $priorDns = if ($cur.DnsMode -eq "Static" -and $cur.DnsServers.Count -gt 0) {
+        $j = ($cur.DnsServers | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ","
+        "Get-DnsClientServerAddress -InterfaceAlias '$aliasLiteral' -AddressFamily IPv4 | Set-DnsClientServerAddress -ServerAddresses @($j)"
     } else {
-        $undoLines += "Set-DnsClientServerAddress -InterfaceAlias '$alias' -ResetServerAddresses"
+        "Get-DnsClientServerAddress -InterfaceAlias '$aliasLiteral' -AddressFamily IPv4 | Set-DnsClientServerAddress -ResetServerAddresses"
     }
 
     if ($entry.IpMode -eq "DHCP" -and $cur.IpMode -eq "Static") {
-        if ($Execute) {
-            Set-NetIPInterface -InterfaceAlias $alias -Dhcp Enabled
-            Log "[APPLIED] $alias IPv4 -> DHCP"
-        } else {
-            Log "[DRY-RUN] Would set $alias IPv4 -> DHCP (current: Static)"
-        }
+        $ipDeferred = $true
+        Log "[IP PREVIEW ONLY] $alias IPv4 would change from Static to DHCP."
     } elseif ($entry.IpMode -eq "Static" -and $entry.StaticIp) {
-        if ($Execute) {
-            Get-NetIPAddress -InterfaceAlias $alias -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
-            New-NetIPAddress -InterfaceAlias $alias -IPAddress $entry.StaticIp.IPAddress -PrefixLength $entry.StaticIp.PrefixLength -DefaultGateway $entry.StaticIp.Gateway | Out-Null
-            Log "[APPLIED] $alias IPv4 -> Static $($entry.StaticIp.IPAddress)/$($entry.StaticIp.PrefixLength) GW $($entry.StaticIp.Gateway)"
-        } else {
-            Log "[DRY-RUN] Would set $alias IPv4 -> Static $($entry.StaticIp.IPAddress)/$($entry.StaticIp.PrefixLength)"
+        if ($cur.IpMode -ne 'Static' -or $entry.StaticIp.IPAddress -ne $cur.StaticIp.IPAddress -or
+            $entry.StaticIp.PrefixLength -ne $cur.StaticIp.PrefixLength -or $entry.StaticIp.Gateway -ne $cur.StaticIp.Gateway) {
+            $ipDeferred = $true
+            Log "[IP PREVIEW ONLY] $alias IPv4 would change to $($entry.StaticIp.IPAddress)/$($entry.StaticIp.PrefixLength) via $($entry.StaticIp.Gateway)."
         }
+    }
+
+    if ($Execute) {
+        $undoSteps.Add($priorDns)
+        Save-PlanUndo -Path $undoFile -Header $undoHeader -Steps $undoSteps.ToArray()
     }
 
     $targetDns = @($entry.DnsServers | Where-Object { $_ })
     if ($entry.DnsMode -eq "Static" -and $targetDns.Count -gt 0) {
         if ($Execute) {
-            Set-DnsClientServerAddress -InterfaceAlias $alias -ServerAddresses $targetDns
+            Get-DnsClientServerAddress -InterfaceAlias $alias -AddressFamily IPv4 | Set-DnsClientServerAddress -ServerAddresses $targetDns
             Log "[APPLIED] $alias IPv4 DNS -> Static ($($targetDns -join ', '))"
         } else {
             Log "[DRY-RUN] Would set $alias IPv4 DNS -> Static ($($targetDns -join ', ')) [current: $($cur.DnsMode) ($($cur.LiveDns -join ', '))]"
         }
     } else {
         if ($Execute) {
-            Set-DnsClientServerAddress -InterfaceAlias $alias -ResetServerAddresses
+            Get-DnsClientServerAddress -InterfaceAlias $alias -AddressFamily IPv4 | Set-DnsClientServerAddress -ResetServerAddresses
             Log "[APPLIED] $alias IPv4 DNS -> DHCP (Auto)"
         } else {
             Log "[DRY-RUN] Would set $alias IPv4 DNS -> DHCP (Auto) [current: $($cur.DnsMode) ($($cur.LiveDns -join ', '))]"
@@ -399,8 +401,11 @@ if ($prof.WlanTuning -and $wlanName) {
         $resolved = Resolve-NicPropertyDisplayValue -ValidValues $prop.ValidDisplayValues -SemanticOrRaw $item.Target
         if (-not $resolved) { Log "[SKIP] No matching display value on $wlanName for $($item.Key)='$($item.Target)'"; continue }
         if ($resolved -ne $prop.DisplayValue) {
-            $undoLines += "Set-NetAdapterAdvancedProperty -Name '$wlanName' -RegistryKeyword '$($item.Key)' -DisplayValue '$($prop.DisplayValue)'"
             if ($Execute) {
+                $wlanLiteral = $wlanName.Replace("'", "''")
+                $displayLiteral = ([string]$prop.DisplayValue).Replace("'", "''")
+                $undoSteps.Add("Set-NetAdapterAdvancedProperty -Name '$wlanLiteral' -RegistryKeyword '$($item.Key)' -DisplayValue '$displayLiteral'")
+                Save-PlanUndo -Path $undoFile -Header $undoHeader -Steps $undoSteps.ToArray()
                 Set-NetAdapterAdvancedProperty -Name $wlanName -RegistryKeyword $item.Key -DisplayValue $resolved
                 Log "[APPLIED] $wlanName $($item.Key): $($prop.DisplayValue) -> $resolved"
             } else {
@@ -413,13 +418,19 @@ if ($prof.WlanTuning -and $wlanName) {
 }
 
 if ($Execute) {
-    Clear-DnsClientCache -ErrorAction SilentlyContinue
-    Log "[APPLIED] Cleared Windows DNS client cache."
-    $undoLines += "Clear-DnsClientCache -ErrorAction SilentlyContinue"
-    [System.IO.File]::WriteAllText($undoFile, ($undoLines -join "`r`n") + "`r`n", $script:Utf8NoBom)
+    if ($userProxyResult.UndoLines.Count -gt 0) {
+        foreach ($line in $userProxyResult.UndoLines) { $undoSteps.Add($line) }
+        Save-PlanUndo -Path $undoFile -Header $undoHeader -Steps $undoSteps.ToArray()
+        $userProxyResult = Clear-UserProxyEnvVars -Execute
+    }
+    Clear-DnsClientCache
     Log "[ROLLBACK READY] $undoFile"
 }
-
-if ($prof.Notes) { Log "`n[Profile Notes] $($prof.Notes)" }
+if ($userProxyResult) { foreach ($line in $userProxyResult.Actions) { Log $line } }
+if ($prof.Notes) { Log "Profile notes: $($prof.Notes)" }
 Copy-Item -Force $logFile $latestLog
-Log "`nFinished [$mode]. Log: $latestLog"
+if ($Execute -and $ipDeferred) {
+    Log '[PARTIAL] DNS and eligible settings were applied. IPv4 address changes remain preview-only.'
+    exit 4
+}
+Log "Finished [$mode]. Log: $latestLog"

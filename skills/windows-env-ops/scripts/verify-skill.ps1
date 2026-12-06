@@ -20,7 +20,7 @@ function Invoke-ChildPsExitCode([string[]]$ArgList) {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass @ArgList 2>&1
+        $null = & pwsh.exe -NoProfile -ExecutionPolicy Bypass @ArgList 2>&1
         return $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prev
@@ -58,12 +58,12 @@ foreach ($f in $psFiles) {
 $scanFiles = @(Get-ChildItem -Path $skillDir -Recurse -File | Where-Object {
     $_.FullName -notmatch '\\\.git\\|\\dist\\|\\__pycache__\\' -and $_.Name -ne 'verify-skill.ps1' -and $_.Extension -notin @('.gif', '.png', '.jpg', '.skill')
 })
-$bannedRegex = 'C:\\Users\\yuwen|D:\\programe|CSUST_PASSWORD|DASHSCOPE_API_KEY|MSTP2026_HZ_PASS|钰玟|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}'
+$bannedRegex = ([regex]::Escape($env:USERPROFILE) + '|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}')
 $leaks = @()
 foreach ($sf in $scanFiles) {
     $txt = [System.IO.File]::ReadAllText($sf.FullName, [System.Text.Encoding]::UTF8)
     if ($txt -match $bannedRegex) {
-        $leaks += "$($sf.FullName.Replace($skillDir + '\', '')) matched '$($Matches[0])'"
+        $leaks += "$($sf.FullName.Replace($skillDir + '\', '')) matched a blocked pattern"
     }
 }
 if ($leaks.Count -gt 0) {
@@ -93,7 +93,7 @@ $sandboxReg = "HKCU:\Software\WindowsEnvOpsVerifySandbox_$PID"
 try {
     $snapA = Join-Path $tmpRoot 'snap_a.json'
     $snapB = Join-Path $tmpRoot 'snap_b.json'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\env-audit.ps1') -OutJson $snapA -Quiet
+    & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\env-audit.ps1') -OutJson $snapA -Quiet
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $snapA)) {
         throw "env-audit.ps1 failed to produce $snapA"
     }
@@ -104,14 +104,14 @@ try {
     Pass "env-audit.ps1 read-only snapshot OK (MachinePATH=$($jA.path_topology.machine.entry_count), Findings=$($jA.metrics.findings_p0)/$($jA.metrics.findings_p1)/$($jA.metrics.findings_p2))"
 
     Copy-Item -LiteralPath $snapA -Destination $snapB -Force
-    $cmpOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\compare-env.ps1') -BeforeJson $snapA -AfterJson $snapB 2>&1
+    $cmpOut = & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\compare-env.ps1') -BeforeJson $snapA -AfterJson $snapB 2>&1
     if ($LASTEXITCODE -ne 0 -or (($cmpOut -join "`n") -notmatch 'Win32 LongPathsEnabled')) {
         throw "compare-env.ps1 failed"
     }
     Pass "compare-env.ps1 12-metric table & drift diff OK"
 
     $baseOut = Join-Path $tmpRoot 'baseline'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\export-baseline.ps1') -OutDir $baseOut -SkipWinget | Out-Null
+    & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\export-baseline.ps1') -OutDir $baseOut -SkipWinget | Out-Null
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $baseOut 'env-topology.json')) -or -not (Test-Path -LiteralPath (Join-Path $baseOut 'restore-guide.md'))) {
         throw "export-baseline.ps1 failed"
     }
@@ -121,7 +121,7 @@ try {
     $guardCases = @(
         @{ label = 'force_system_beta_utf8';   json = '{"plan_name":"g1","actions":[{"type":"force_system_beta_utf8"}]}' },
         @{ label = 'remove System32 PATH';     json = '{"plan_name":"g2","actions":[{"type":"path_remove_entry","scope":"Machine","entry":"C:\\Windows\\System32"}]}' },
-        @{ label = 'remove WindowsApps PATH';  json = '{"plan_name":"g3","actions":[{"type":"path_remove_entry","scope":"User","entry":"C:\\Users\\Demo\\AppData\\Local\\Microsoft\\WindowsApps"}]}' },
+        @{ label = 'remove WindowsApps PATH';  json = '{"plan_name":"g3","actions":[{"type":"path_remove_entry","scope":"User","entry":"C:\\Users\\DevUser\\AppData\\Local\\Microsoft\\WindowsApps"}]}' },
         @{ label = 'non-python MSIX alias';    json = '{"plan_name":"g4","actions":[{"type":"disable_windowsapps_python_stub","alias_name":"pwsh.exe"}]}' }
     )
     foreach ($gc in $guardCases) {

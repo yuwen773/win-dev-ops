@@ -15,6 +15,7 @@ param(
 
 $ErrorActionPreference = "Continue"
 . (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "net-common.ps1")
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $logDir    = Join-Path $env:LOCALAPPDATA "windows-network-ops\logs"
 $ts        = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -44,7 +45,7 @@ Log ("Plane 1 (TUN Adapters Up): " + $(if ($tunUp.Count -gt 0) { ($tunUp | ForEa
 $winInet = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" -ErrorAction SilentlyContinue
 Log ("Plane 2 (WinINET): ProxyEnable=$($winInet.ProxyEnable) | ProxyServer=$($winInet.ProxyServer) | AutoConfigURL=$($winInet.AutoConfigURL)")
 
-$winHttp = @(netsh.exe winhttp show proxy) -join " "
+$winHttp = @(Invoke-NativeOemText -FilePath 'netsh.exe' -ArgumentList @('winhttp', 'show', 'proxy')) -join " "
 Log ("Plane 3 (WinHTTP): " + ($winHttp -replace "\s+", " ").Trim())
 
 Log "Plane 4 (Env Proxy Vars):"
@@ -79,7 +80,7 @@ $physGw = if ($gwInfo.IP) { $gwInfo.IP } else { "192.168.1.1" }
 Log "Physical Default Gateway: $physGw (MAC: $($gwInfo.MAC))"
 
 Log "`n--- L2 ARP Table ---"
-Log ((arp.exe -a) | Out-String)
+Log ((Invoke-NativeOemText -FilePath 'arp.exe' -ArgumentList @('-a')) | Out-String)
 
 # 1. Physical NIC Advanced Properties & Native WlanScan BSS IE
 Log "`n=== [1/5] Physical NIC Properties & Deep Wi-Fi Scan ==="
@@ -92,7 +93,7 @@ if ($wlanName) {
     Log (Get-NetAdapterAdvancedProperty -Name $wlanName -ErrorAction SilentlyContinue | Where-Object { $_.RegistryKeyword -in @("RoamingPreferredBandType", "RoamAggressiveness", "ChannelWidth24", "ChannelWidth52") } | Select-Object DisplayName, RegistryKeyword, DisplayValue | Format-Table -AutoSize | Out-String -Width 160)
 }
 Log "--- netsh wlan show interfaces ---"
-Log ((netsh.exe wlan show interfaces) | Out-String)
+Log ((Invoke-NativeOemText -FilePath 'netsh.exe' -ArgumentList @('wlan', 'show', 'interfaces')) | Out-String)
 
 if (-not $SkipWifiScan) {
     $wlanCode = @"
@@ -209,17 +210,17 @@ Start-Sleep -Seconds 1
 
 # 3. Serial Ping & Tracert
 Log "`n=== [3/5] Serial Ping ($PingCount pkts each) & 5-Hop Tracert ==="
-$pGw = @(ping.exe -n $PingCount $physGw)
+$pGw = @(Invoke-NativeOemText -FilePath 'ping.exe' -ArgumentList @('-n', $PingCount, $physGw))
 Log (Parse-PingStats -Target $physGw -Lines $pGw -Sent $PingCount)
 Start-Sleep -Seconds 1
-$pCf = @(ping.exe -n $PingCount 1.1.1.1)
+$pCf = @(Invoke-NativeOemText -FilePath 'ping.exe' -ArgumentList @('-n', $PingCount, '1.1.1.1'))
 Log (Parse-PingStats -Target "1.1.1.1" -Lines $pCf -Sent $PingCount)
 Start-Sleep -Seconds 1
 Log "--- tracert -h 5 -d 1.1.1.1 ---"
-Log ((tracert.exe -h 5 -d 1.1.1.1) | Out-String)
+Log ((Invoke-NativeOemText -FilePath 'tracert.exe' -ArgumentList @('-h', '5', '-d', '1.1.1.1')) | Out-String)
 Start-Sleep -Seconds 1
 Log "--- tracert -h 5 -d 223.5.5.5 ---"
-Log ((tracert.exe -h 5 -d 223.5.5.5) | Out-String)
+Log ((Invoke-NativeOemText -FilePath 'tracert.exe' -ArgumentList @('-h', '5', '-d', '223.5.5.5')) | Out-String)
 
 Start-Sleep -Seconds 1
 

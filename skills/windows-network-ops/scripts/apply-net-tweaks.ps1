@@ -66,7 +66,7 @@ if ($Execute -and $needsAdmin -and -not $isAdmin) {
     if ($Prefer5GHz)   { $argList += "-Prefer5GHz" }
 
     Write-Host "Requesting Administrator privileges (UAC) for NIC/DNS tweaks..." -ForegroundColor Cyan
-    Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList ($argList -join " ") -Wait
+    Start-Process -FilePath "pwsh.exe" -Verb RunAs -ArgumentList ($argList -join " ") -Wait
     if (Test-Path $latestLog) { Get-Content -Path $latestLog -Encoding UTF8 | Write-Host }
     exit 0
 }

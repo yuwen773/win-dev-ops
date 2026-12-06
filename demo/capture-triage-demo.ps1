@@ -5,6 +5,11 @@
     (5-pillar triage, tag-pinned SHA256 sync check, and multi-runtime verification)
     into demo/captured_triage.json for reproducible assets/demo.gif generation.
 #>
+param(
+    [ValidateSet('Local', 'Remote')][string]$SourceMode = 'Local',
+    [string]$OutputPath = (Join-Path $PSScriptRoot 'captured_triage.json')
+)
+
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
@@ -17,6 +22,7 @@ function Sanitize-Line([string]$Line) {
     $s = $s -replace '(?i)C:\\Users\\[^\\/:*?"<>|\s]+', 'C:\Users\DevUser'
     $s = $s -replace '(?i)D:\\programe', 'D:\Tools'
     $s = $s -replace '(?i)D:\\Dev\\active\\win-dev-ops', 'D:\Work\win-dev-ops'
+    $s = $s -replace '(?i)\b(?:DNS|WinINET)=[^|]+' , '<redacted network setting> '
     return $s
 }
 
@@ -24,7 +30,7 @@ function Run-Ps([string[]]$ArgList) {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass @ArgList 2>&1 | ForEach-Object { Sanitize-Line ([string]$_) }
+        $out = & pwsh.exe -NoProfile -ExecutionPolicy Bypass @ArgList 2>&1 | ForEach-Object { Sanitize-Line ([string]$_) }
         return [PSCustomObject]@{ ExitCode = $LASTEXITCODE; Lines = @($out) }
     } finally {
         $ErrorActionPreference = $prev
@@ -32,23 +38,8 @@ function Run-Ps([string[]]$ArgList) {
 }
 
 $s1 = Run-Ps @('-File', (Join-Path $repoRoot 'skills\win-dev-triage\scripts\workstation-triage.ps1'))
-$s2 = Run-Ps @('-File', (Join-Path $repoRoot 'scripts\sync-skills.ps1'), '-SourceMode', 'Local', '-Check')
-$s3Lines = @(
-    'Multi-Runtime Plugin Manifests Ready:',
-    '  [PASS] Antigravity : plugin.json + rules/AGENTS.md + assets/logo.svg',
-    '  [PASS] OpenAI Codex: .codex-plugin/plugin.json (interface + ./skills/)',
-    '  [PASS] Claude Code : .claude-plugin/plugin.json + marketplace.json',
-    '  [PASS] skills.sh   : npx skills add yuwen773/win-dev-ops (6 skills)',
-    '',
-    '6 Bundled Skills (1 Triage + 5 Tag-Pinned Specialists):',
-    '  1. win-dev-triage       (15s read-only 5-pillar scorecard)',
-    '  2. windows-storage-ops  (@v1.1.2  C:/D: cleanup, caches, WSL/Docker)',
-    '  3. windows-network-ops  (@v1.0.0  Wi-Fi/Mesh, 4-plane TUN/proxy, DNS)',
-    '  4. windows-app-migrate  (@v1.0.0  Flat-app boxing & pointer remapping)',
-    '  5. windows-perf-ops     (@v1.0.0  Ghost RAM, 0-WDK Pool Tags, S0ix)',
-    '  6. windows-env-ops      (@v1.0.0  PATH shadowing, AppExecLink, UTF-8)'
-)
-
+$s2 = Run-Ps @('-File', (Join-Path $repoRoot 'scripts\sync-skills.ps1'), '-SourceMode', $SourceMode, '-Check')
+$s3 = Run-Ps @('-File', (Join-Path $repoRoot 'scripts/verify-plugin.ps1'))
 $payload = [ordered]@{
     captured_at = (Get-Date).ToString('o')
     scenes      = @(
@@ -64,24 +55,20 @@ $payload = [ordered]@{
             title    = 'SHA256 Single-Source-of-Truth Sync Check Across 5 Repos'
             command  = '.\scripts\sync-skills.ps1 -Check'
             exitCode = $s2.ExitCode
-            lines    = @(
-                'Verifying synced specialist payloads against pinned release tags...',
-                ''
-            ) + $s2.Lines + @(
-                '',
-                'Zero manual copy drift: 52 specialist files SHA256-locked to GitHub tags.'
-            )
+            lines    = $s2.Lines
         },
         [ordered]@{
-            pill     = '3. 4-Runtime Bundle'
-            title    = 'Antigravity + OpenAI Codex + Claude Code + skills.sh Native'
-            command  = 'npx skills add yuwen773/win-dev-ops'
-            exitCode = 0
-            lines    = $s3Lines
+            pill     = '3. Live verification'
+            title    = 'Package, syntax, and rollback verification'
+            command  = './scripts/verify-plugin.ps1'
+            exitCode = $s3.ExitCode
+            lines    = $s3.Lines
         }
     )
 }
 
-$outPath = Join-Path $PSScriptRoot 'captured_triage.json'
-[System.IO.File]::WriteAllText($outPath, ($payload | ConvertTo-Json -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
-Write-Output "Captured anonymized suite demo to: $outPath"
+[System.IO.File]::WriteAllText([IO.Path]::GetFullPath($OutputPath), ($payload | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+Write-Output "Captured anonymized suite demo to: $OutputPath"
+
+$failed = @(@($s1, $s2, $s3) | Where-Object ExitCode -ne 0)
+if ($failed.Count -gt 0) { exit 1 }

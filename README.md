@@ -21,8 +21,11 @@
 
 ---
 
-<img src="assets/demo.gif" alt="win-dev-ops live verified demo" width="100%" />
-<sub>实机录制回放（9.8s 零管理员五维只读分诊仪表盘 → 5 大独立源仓 Tag 锁版 SHA256 零漂移校验 → Antigravity / OpenAI Codex / Claude Code / skills.sh 四通道打包），可由 <a href="demo/capture-triage-demo.ps1">demo/capture-triage-demo.ps1</a> 与 <a href="demo/render_demo_gif.py">demo/render_demo_gif.py</a> 一键复现。</sub>
+<img src="assets/demo.gif" alt="win-dev-ops 只读五维体检与 Java 恢复演示" width="100%" />
+<sub>
+<b>10 秒预览</b> · 五维只读体检发现内存压力，实机案例展示 Java 从启动失败恢复到 Corretto 21 LTS。<br/>
+🎬 <a href="https://github.com/yuwen773/win-dev-ops/releases/download/v1.0.0/win-dev-ops-promo.mp4">完整五幕 MP4（28 秒，720p / 30 fps）</a> · 由 <a href="demo/promo/index.html">HTML 舞台</a>和<a href="demo/promo/record_promo.py">导出脚本</a>生成。
+</sub>
 
 ---
 
@@ -31,7 +34,7 @@
 单独安装 5 个 Windows 运维 Skill 时，有三个天然摩擦：要装 5 次、缺一个“先全面体检再分派”的入口、而且跨领域的通用安全红线（如 `REG_EXPAND_SZ`、`powrprof.dll`、4 平面代理检查、禁盲开 Beta UTF-8）只能散落在个人全局配置里。
 
 **`win-dev-ops`** 用一个轻量旗舰插件包一次性解决全部问题：
-- **1 个 10 秒零管理员五维分诊台**（`win-dev-triage`）：100% 只读快筛，亮出红/黄/绿评分卡并经 `AskUserQuestion` 派单给对应专科；具体痛点依然直达专科、零绕路。
+- **1 个免管理员五维分诊台**（`win-dev-triage`）：报告实测、缺测与跳过状态，可写临时报告。需要处理整体健康状况时先分诊，有明确症状时直达对应专科。
 - **5 个经 Windows 11 Build 26200 实机淬炼的可逆专科 Skill**：全程 Dry-Run 预览 + 双开关授权 + 单次 UAC `.cmd` + LIFO `undo.ps1` 一键回滚。
 - **1 份克制的共享规则（`rules/AGENTS.md`，仅 24 行）**：自带 5 维路由表与 6 条跨领域硬红线，绝不膨胀上下文 Token。
 - **1 套四端原生清单**：同时携带 `plugin.json`（Antigravity）、`.codex-plugin/plugin.json`（OpenAI Codex）、`.claude-plugin/plugin.json` + `marketplace.json`（Claude Code）与标准 `skills/`（`skills.sh`）。
@@ -75,7 +78,12 @@ git clone https://github.com/yuwen773/win-dev-ops "$env:USERPROFILE\.gemini\conf
 
 ### 3. OpenAI Codex 原生 Plugin（`.codex-plugin/plugin.json`）
 
-仓库内置符合 OpenAI Codex 生产规范的 `.codex-plugin/plugin.json`（含 `skills: "./skills/"` 与完整 `interface` 元数据），支持通过 `npx skills add yuwen773/win-dev-ops -g -a codex -y` 或 Codex 插件目录直接加载；同时 `rules/AGENTS.md` 可直接并入 `~/.codex/AGENTS.md`。
+从下载后的仓库根目录注册本地 marketplace 并安装原生插件。只需安装技能文件时，可使用上面的 skills.sh 命令。
+
+```powershell
+codex plugin marketplace add .
+codex plugin add win-dev-ops@win-dev-ops
+```
 
 ### 4. Claude Code Plugin Marketplace
 
@@ -87,7 +95,7 @@ git clone https://github.com/yuwen773/win-dev-ops "$env:USERPROFILE\.gemini\conf
 ### 装完后的第一句话
 
 ```text
-先帮我跑一次 15 秒只读的 Windows 开发机五维全面体检（绝对不要修改任何文件、注册表或配置），给出存储、网络、软件卫生、性能功耗、开发环境五个维度的红黄绿评分卡，再让我挑最该先处理的专科。
+先帮我做一次 Windows 开发机五维只读体检。请保留实测、缺测和跳过的状态，再让我选一个专科。可以生成临时报告，请勿修改系统配置或目标文件。
 ```
 
 ---
@@ -97,7 +105,7 @@ git clone https://github.com/yuwen773/win-dev-ops "$env:USERPROFILE\.gemini\conf
 为避免“聚合插件仓”和“5 个独立仓库”出现双源维护分裂：
 - **5 个独立仓库永远是唯一源码真源**（各自保持独立 CI、独立 Release 与独立 `skills.sh` 徽章）；
 - 本仓库通过 [sync-manifest.json](sync-manifest.json) 精确锁定 5 个仓库的 Release Tag 与 Commit SHA；
-- 每次发版通过 [scripts/sync-skills.ps1](scripts/sync-skills.ps1) 自动同步并校验全部 52 个载荷文件的 SHA256（`-Check` 模式零漂移才允许发版）。
+- [scripts/sync-skills.ps1](scripts/sync-skills.ps1) 同时核对 tag 和完整 commit，从 Git 对象生成专科载荷。全部文件暂存并通过 SHA256 校验后才替换技能目录。
 
 ```text
 win-dev-ops/
@@ -107,7 +115,7 @@ win-dev-ops/
 │   ├── plugin.json                     # Claude Code Plugin 清单
 │   └── marketplace.json                # Claude Code Marketplace 清单
 ├── rules/AGENTS.md                     # 24 行克制版共享路由表 + 6 条通用硬红线
-├── assets/{logo.svg, demo.gif}         # 插件徽标与可复现 3 场景演示动图
+├── assets/{logo.svg, demo.gif}         # 插件徽标与 10 秒演示动图
 ├── skills/
 │   ├── win-dev-triage/                 # 15 秒只读五维分诊台（本仓原生）
 │   ├── windows-storage-ops/            # Tag 锁定同步 (@v1.1.2)
@@ -127,11 +135,13 @@ win-dev-ops/
 
 ```powershell
 # 运行全套多端插件验证门（含 4 份清单、6 份 SKILL.md、rules 行数预算、AST 与实机五维分诊）
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-plugin.ps1
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-plugin.ps1
 
-# 校验 5 个同步专科与各自独立源仓零漂移
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\sync-skills.ps1 -SourceMode Remote -Check
+# 校验 5 个专科与锁定来源及本仓库兼容性补丁一致
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\sync-skills.ps1 -SourceMode Remote -Check
 ```
+
+CI 分开跑 Codex 原生插件、Claude Code 原生插件和 skills.sh 技能安装。配置模型凭据后会另跑路由测试。Antigravity 图形界面及干净 Windows 10/11 的实机验收在发布前执行，需覆盖中英文、非管理员、UAC 取消和断网回滚。发布扫描通过 `-RequireImageOcr` 检查图片，失败只输出文件位置。
 
 ---
 

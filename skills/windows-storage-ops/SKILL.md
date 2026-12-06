@@ -62,13 +62,16 @@ buckets, adopting directory/app relocation suggestions, or approving script exec
    safety, privacy, and 4-bucket reclaimable space rules.
 2. Run the fast, universal read-only collector:
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\fast-audit.ps1"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\fast-audit.ps1"
    ```
    - Auto-discovers all fixed volumes, `%USERPROFILE%`, AppData consumers, dead `PATH` &
-     stale `*_HOME`/`*_DIR`/`*_CACHE` env vars, Everything `.ini` `include_file_content`
-     switch, running DB services + `data/` schema counts (names only, zero row reads),
-     WSL2/Docker status (without starting stopped services), and Git secondary worktree
-     `DirtyFiles` counts.
+     stale `*_HOME`/`*_DIR`/`*_CACHE` env vars, **C-drive cache backflow** (env redirected
+     yet default C: cache regrew), **native config backstops** (`uv.toml`/`pip.ini`/`.npmrc`),
+     Windows Storage Sense schedule, AI agent data/worktree footprint, Everything `.ini`
+     `include_file_content`, running DB services + `data/` schema counts (names only, zero
+     row reads), WSL2/Docker status + `.vhdx` / expired backup discovery (without starting
+     stopped services), and Git secondary worktree status (`CLEAN` / `DIRTY` / `MISSING_PRUNABLE`
+     / `LOCKED` / `UNREADABLE`).
    - Copy all paths and localized directory names verbatim from command output.
    - If any sensitive/anomalous file is found, expand and report its entire parent directory.
 3. Present concise findings (Disk/RAM baseline, P0–P3 issues, 4-bucket non-overlapping
@@ -78,11 +81,20 @@ buckets, adopting directory/app relocation suggestions, or approving script exec
 ### Stage 2: Safe Basic Disk Cleanup
 For user-approved cleanup items:
 1. Build a structured JSON plan (`actions[]` per [plan-schema.md](./references/plan-schema.md)) targeting only approved items:
-   - Live caches (`Temp`, media/browser caches) → `clean_cache_best_effort`
+   - Live caches with active file locks (`Temp`, browser caches) → `clean_cache_best_effort`
+     (use `"disposition": "permanent"` + `-ConfirmPermanentDeletion` to sweep unlocked files
+     and skip active locks cleanly; default mode uses reversible quarantine move for idle dirs)
    - Deep build artifacts (`node_modules`, `.venv`, `target`, obsolete dirs) → `remove_longpath_dir`
-   - Verified leftover files (old installers, diagnostic dumps) → `remove_file`
+   - Verified leftover files (old installers, `.crdownload`/`.old`, diagnostic dumps) → `remove_file`
    - Cache env redirects (`NPM_CONFIG_CACHE`, `PNPM_STORE_DIR`, `PLAYWRIGHT_BROWSERS_PATH`,
-     `GRADLE_USER_HOME`, `PIP_CACHE_DIR`) → `set_env_var` + `update_path_replace`
+     `PUPPETEER_CACHE_DIR`, `TRIVY_CACHE_DIR`, `GRADLE_USER_HOME`, `PIP_CACHE_DIR`,
+     `UV_CACHE_DIR`) → `set_env_var` + `update_path_replace`, paired with native config
+     backstops (`%APPDATA%\uv\uv.toml`, `%APPDATA%\pip\pip.ini`, `.npmrc`) so subprocesses
+     cannot backflow to `C:`
+   - Admin-gated PageFile capping (`4096–12288 MB` + auto undo), WSL2/Docker `.vhdx`
+     compaction (`Optimize-VHD` with `diskpart` fallback), and bundled SMART/DO/VSS checks →
+     [invoke-admin-storage-ops.ps1](./scripts/invoke-admin-storage-ops.ps1) packaged via
+     [new-admin-task.ps1](./scripts/new-admin-task.ps1) into ONE UAC prompt.
 2. Dry-run preview → `AskUserQuestion` authorization → authorized execution via
    [invoke-storage-plan.ps1](./scripts/invoke-storage-plan.ps1) → report verified GB delta
    and log file path.
@@ -101,7 +113,7 @@ When drive layout, folder naming, or app/service placement is messy:
 3. Before touching any adopted migration target, run
    [preflight-check.ps1](./scripts/preflight-check.ps1):
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\preflight-check.ps1" -Paths "<target1>","<target2>"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\preflight-check.ps1" -Paths "<target1>","<target2>"
    ```
    Checks `IS_ADMIN`, ACL inheritance protection, process refs (self-PID excluded),
    **real OS file-handle lockers via `rstrtmgr.dll` (`HANDLE_LOCK`)**, cross-tool env
@@ -115,12 +127,22 @@ When drive layout, folder naming, or app/service placement is messy:
    post-migration CLI checks (`mvn -v`, `gradle -v`, `node -v`, `git worktree list`) so
    stale inherited env vars never recreate deleted directories.
 
-### Stage 4: Quarterly 5-Second Health Check
-Run [quarterly-audit.ps1](./scripts/quarterly-audit.ps1) periodically to catch space,
-RAM, Everything `include_file_content`, archive build-artifact, and env-var drift:
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\quarterly-audit.ps1"
-```
+### Stage 4: Drift Sentinel & Optional Weekly Silent Scheduler
+1. Run [quarterly-audit.ps1](./scripts/quarterly-audit.ps1) periodically (3–6s read-only) to
+   catch free-space drift, `pagefile.sys` bloat, C-drive cache backflow, missing native config
+   backstops, AI agent / idle clean worktree growth, expired (`>7d`) migration backups,
+   Storage Sense cadence, Everything `include_file_content`, archive build artifacts, dead
+   `PATH`/env vars, and bloated `.vhdx` files:
+   ```powershell
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\quarterly-audit.ps1"
+   ```
+2. Optional: After user approval via `AskUserQuestion`, install a per-user, zero-admin weekly
+   silent Scheduled Task (`WindowsStorageOps-DriftSentinel`, single overwritten report,
+   balloon alert only on `[WARN]`, with automatic rollback script):
+   ```powershell
+   # Dry-Run preview first (0 mutations); pass -Execute -ConfirmedByUser only after approval
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\install-drift-sentinel.ps1"
+   ```
 
 ---
 

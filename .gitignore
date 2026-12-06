@@ -1,3 +1,4 @@
+dist/
 __pycache__/
 *.pyc
 *.pyo
@@ -5,3 +6,5 @@ __pycache__/
 Thumbs.db
 *.tmp
 *.log
+.skills-sync-*
+.skills-sync.lock

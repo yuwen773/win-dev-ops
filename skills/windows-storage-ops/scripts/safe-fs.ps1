@@ -149,26 +149,44 @@ function Remove-LongPathDir {
 }
 
 function Remove-FilesBestEffort {
-    <# Deletes unlocked files inside a live cache directory without aborting the entire subtree on a single lock. #>
+    <# Deletes unlocked files inside a live cache directory without aborting on active locks or traversing ReparsePoints/Junctions. #>
     param([Parameter(Mandatory = $true)][string]$Directory)
     $deleted = 0; $locked = 0
     if (-not (Test-Path -LiteralPath $Directory)) {
         return [PSCustomObject]@{ Deleted = 0; Locked = 0 }
     }
-    Get-ChildItem -LiteralPath $Directory -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
-        try {
-            Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop
-            $deleted++
-        } catch {
-            $locked++
-        }
+    $rootItem = Get-Item -LiteralPath $Directory -Force -ErrorAction SilentlyContinue
+    if ($rootItem -and (($rootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)) {
+        return [PSCustomObject]@{ Deleted = 0; Locked = 0 }
     }
-    Get-ChildItem -LiteralPath $Directory -Recurse -Directory -Force -ErrorAction SilentlyContinue |
-        Sort-Object { $_.FullName.Length } -Descending | ForEach-Object {
-            if ((Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0) {
-                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+
+    $stack = New-Object System.Collections.Generic.Stack[string]
+    $dirsToPrune = New-Object System.Collections.Generic.List[string]
+    $stack.Push($Directory.TrimEnd('\'))
+    while ($stack.Count -gt 0) {
+        $cur = $stack.Pop()
+        foreach ($entry in @(Get-ChildItem -LiteralPath $cur -Force -ErrorAction SilentlyContinue)) {
+            if (($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                continue
+            }
+            if ($entry.PSIsContainer) {
+                $stack.Push($entry.FullName)
+                $dirsToPrune.Add($entry.FullName)
+            } else {
+                try {
+                    Remove-Item -LiteralPath $entry.FullName -Force -ErrorAction Stop
+                    $deleted++
+                } catch {
+                    $locked++
+                }
             }
         }
+    }
+    foreach ($d in @($dirsToPrune | Sort-Object Length -Descending)) {
+        if ((Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0) {
+            Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue
+        }
+    }
     return [PSCustomObject]@{ Deleted = $deleted; Locked = $locked }
 }
 
@@ -243,4 +261,289 @@ function Get-DirStatsFast {
         GB    = [math]::Round($bytes / 1GB, 2)
         Bytes = $bytes
     }
+}
+
+function Get-PageFileSizeGB {
+    <# Non-admin, PS 5.1 + pwsh 7 compatible pagefile.sys size probe via directory enumeration + CIM fallback. #>
+    param([string]$DriveLetter = 'C')
+    $dl = $DriveLetter.TrimEnd(':', '\')
+    $entry = Get-ChildItem -LiteralPath "${dl}:\" -Filter 'pagefile.sys' -Force -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($entry -and $entry.Length -gt 0) {
+        return [math]::Round($entry.Length / 1GB, 2)
+    }
+    $pf = Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like "${dl}:*" } | Select-Object -First 1
+    if ($pf -and $pf.AllocatedBaseSize -gt 0) {
+        return [math]::Round($pf.AllocatedBaseSize / 1024.0, 2)
+    }
+    return $null
+}
+
+function Get-GitWorktreesDetailed {
+    <# Parses `git worktree list --porcelain` safely, distinguishing CLEAN, DIRTY, MISSING/PRUNABLE, LOCKED, and UNREADABLE secondary worktrees. #>
+    param([Parameter(Mandatory = $true)][string]$RepoPath)
+    if (-not (Test-Path -LiteralPath (Join-Path $RepoPath '.git\worktrees'))) { return @() }
+    $rawLines = @(git -C $RepoPath worktree list --porcelain 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $rawLines.Count -eq 0) { return @() }
+
+    $records = New-Object System.Collections.Generic.List[object]
+    $cur = $null
+    foreach ($line in ($rawLines + @(''))) {
+        if ($line -match '^worktree (.+)$') {
+            $cur = [ordered]@{
+                RawPath    = $Matches[1].Trim()
+                WinPath    = ($Matches[1].Trim() -replace '/', '\')
+                Branch     = ''
+                IsDetached = $false
+                IsLocked   = $false
+                LockReason = ''
+                IsPrunable = $false
+                PruneReason = ''
+            }
+        } elseif ($null -ne $cur) {
+            if ($line -match '^branch refs/heads/(.+)$') { $cur.Branch = $Matches[1] }
+            elseif ($line -match '^branch (.+)$')       { $cur.Branch = $Matches[1] }
+            elseif ($line -eq 'detached')               { $cur.IsDetached = $true; if (-not $cur.Branch) { $cur.Branch = 'HEAD(detached)' } }
+            elseif ($line -match '^locked(?:\s+(.*))?$')   { $cur.IsLocked = $true; $cur.LockReason = [string]$Matches[1] }
+            elseif ($line -match '^prunable(?:\s+(.*))?$') { $cur.IsPrunable = $true; $cur.PruneReason = [string]$Matches[1] }
+            elseif ($line.Trim() -eq '') {
+                $records.Add([PSCustomObject]$cur)
+                $cur = $null
+            }
+        }
+    }
+
+    $results = New-Object System.Collections.Generic.List[object]
+    for ($i = 1; $i -lt $records.Count; $i++) {
+        $rec = $records[$i]
+        $exists = Test-Path -LiteralPath $rec.WinPath -PathType Container
+        $state = 'CLEAN'
+        $dirtyCount = -1
+        $ageDays = $null
+
+        if (-not $exists -or $rec.IsPrunable) {
+            $state = 'MISSING_PRUNABLE'
+        } else {
+            try {
+                $item = Get-Item -LiteralPath $rec.WinPath -Force -ErrorAction Stop
+                $ageDays = [math]::Round(((Get-Date) - $item.LastWriteTime).TotalDays, 0)
+            } catch {}
+            $stOut = @(git -C $rec.WinPath status --porcelain 2>$null)
+            if ($LASTEXITCODE -ne 0) {
+                $state = 'UNREADABLE'
+            } else {
+                $dirtyCount = $stOut.Count
+                $state = if ($dirtyCount -gt 0) { 'DIRTY' } else { 'CLEAN' }
+            }
+        }
+
+        $results.Add([PSCustomObject]@{
+            RepoPath    = $RepoPath
+            RepoName    = (Split-Path -Path $RepoPath -Leaf)
+            RawPath     = $rec.RawPath
+            WinPath     = $rec.WinPath
+            Branch      = $(if ($rec.Branch) { $rec.Branch } else { 'unknown' })
+            Exists      = $exists
+            IsLocked    = $rec.IsLocked
+            IsPrunable  = $rec.IsPrunable
+            State       = $state
+            DirtyFiles  = $dirtyCount
+            AgeDays     = $ageDays
+        })
+    }
+    return @($results.ToArray())
+}
+
+function Get-EffectiveEnvVar {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    $u = [Environment]::GetEnvironmentVariable($Name, 'User')
+    if (-not [string]::IsNullOrWhiteSpace($u)) { return $u }
+    $m = [Environment]::GetEnvironmentVariable($Name, 'Machine')
+    if (-not [string]::IsNullOrWhiteSpace($m)) { return $m }
+    return $null
+}
+
+function Get-CacheBackflowReport {
+    <# Detects C-drive cache backflow (env var points off C:, yet default C: path regrew) and large unredirected dev caches. #>
+    param([double]$MinWarnGB = 0.2)
+    $sysDrive = if ($env:SystemDrive) { $env:SystemDrive } else { 'C:' }
+    $pairs = @(
+        @{ Name = '.rustup';          EnvVar = 'RUSTUP_HOME';              DefaultPath = "$env:USERPROFILE\.rustup";            ConfigHint = '' },
+        @{ Name = '.cargo';           EnvVar = 'CARGO_HOME';               DefaultPath = "$env:USERPROFILE\.cargo";             ConfigHint = '' },
+        @{ Name = 'uv\cache';         EnvVar = 'UV_CACHE_DIR';             DefaultPath = "$env:LOCALAPPDATA\uv\cache";          ConfigHint = '%APPDATA%\uv\uv.toml' },
+        @{ Name = 'pip\cache';        EnvVar = 'PIP_CACHE_DIR';            DefaultPath = "$env:LOCALAPPDATA\pip\cache";         ConfigHint = '%APPDATA%\pip\pip.ini' },
+        @{ Name = 'ms-playwright';    EnvVar = 'PLAYWRIGHT_BROWSERS_PATH'; DefaultPath = "$env:LOCALAPPDATA\ms-playwright";     ConfigHint = '' },
+        @{ Name = '.cache\puppeteer'; EnvVar = 'PUPPETEER_CACHE_DIR';      DefaultPath = "$env:USERPROFILE\.cache\puppeteer";   ConfigHint = '' },
+        @{ Name = 'trivy';            EnvVar = 'TRIVY_CACHE_DIR';          DefaultPath = "$env:LOCALAPPDATA\trivy";             ConfigHint = '' },
+        @{ Name = 'npm-cache';        EnvVar = 'NPM_CONFIG_CACHE';         DefaultPath = "$env:APPDATA\npm-cache";              ConfigHint = '%USERPROFILE%\.npmrc' },
+        @{ Name = 'npm-cache(local)'; EnvVar = 'NPM_CONFIG_CACHE';         DefaultPath = "$env:LOCALAPPDATA\npm-cache";         ConfigHint = '%USERPROFILE%\.npmrc' },
+        @{ Name = 'pnpm\store';       EnvVar = 'PNPM_STORE_DIR';           DefaultPath = "$env:LOCALAPPDATA\pnpm\store";        ConfigHint = '%LOCALAPPDATA%\pnpm\config\rc' },
+        @{ Name = '.gradle';          EnvVar = 'GRADLE_USER_HOME';         DefaultPath = "$env:USERPROFILE\.gradle";            ConfigHint = '' },
+        @{ Name = 'huggingface';      EnvVar = 'HF_HOME';                  DefaultPath = "$env:USERPROFILE\.cache\huggingface"; ConfigHint = '' },
+        @{ Name = 'Code VSIX cache';  EnvVar = '';                         DefaultPath = "$env:APPDATA\Code\CachedExtensionVSIXs"; ConfigHint = '' }
+    )
+
+    $hits = New-Object System.Collections.Generic.List[object]
+    foreach ($p in $pairs) {
+        $defPath = $p.DefaultPath
+        if (-not (Test-Path -LiteralPath $defPath)) { continue }
+        $st = Get-DirStatsFast -Path $defPath
+        if (-not $st -or $st.GB -lt $MinWarnGB) { continue }
+        $envVal = if ($p.EnvVar) { Get-EffectiveEnvVar -Name $p.EnvVar } else { $null }
+        $normDef = $defPath.TrimEnd('\').ToLowerInvariant()
+        $normEnv = if ($envVal) { $envVal.TrimEnd('\').ToLowerInvariant() } else { '' }
+        $kind = 'APP_CACHE'
+        if ($p.EnvVar) {
+            if ($normEnv -and $normEnv -ne $normDef) {
+                $kind = 'BACKFLOW'
+            } elseif (-not $normEnv -and $defPath.StartsWith("$sysDrive\", [System.StringComparison]::OrdinalIgnoreCase)) {
+                $kind = 'UNREDIRECTED'
+            } else {
+                continue
+            }
+        }
+        $hits.Add([PSCustomObject]@{
+            Kind       = $kind
+            Name       = $p.Name
+            Path       = $defPath
+            GB         = $st.GB
+            EnvVar     = $p.EnvVar
+            EnvValue   = $envVal
+            ConfigHint = $p.ConfigHint
+        })
+    }
+
+    # Also catch Electron *-updater caches in LocalAppData >= $MinWarnGB
+    foreach ($upd in @(Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Filter '*-updater' -ErrorAction SilentlyContinue)) {
+        $st = Get-DirStatsFast -Path $upd.FullName
+        if ($st -and $st.GB -ge $MinWarnGB) {
+            $hits.Add([PSCustomObject]@{
+                Kind       = 'UPDATER_CACHE'
+                Name       = $upd.Name
+                Path       = $upd.FullName
+                GB         = $st.GB
+                EnvVar     = ''
+                EnvValue   = $null
+                ConfigHint = ''
+            })
+        }
+    }
+    return @($hits.ToArray())
+}
+
+function Get-NativeConfigBackstops {
+    <# Read-only metadata check for native cache config files that prevent subprocesses from ignoring User env vars. #>
+    $checks = @(
+        @{ Tool = 'uv';    EnvVar = 'UV_CACHE_DIR';     Paths = @("$env:APPDATA\uv\uv.toml");                                       Pattern = '(?i)^\s*cache-dir\s*=\s*(.+)$' },
+        @{ Tool = 'pip';   EnvVar = 'PIP_CACHE_DIR';    Paths = @("$env:APPDATA\pip\pip.ini");                                      Pattern = '(?i)^\s*cache-dir\s*=\s*(.+)$' },
+        @{ Tool = 'npm';   EnvVar = 'NPM_CONFIG_CACHE'; Paths = @("$env:USERPROFILE\.npmrc");                                       Pattern = '(?i)^\s*cache\s*=\s*(.+)$' },
+        @{ Tool = 'pnpm';  EnvVar = 'PNPM_STORE_DIR';   Paths = @("$env:LOCALAPPDATA\pnpm\config\rc", "$env:LOCALAPPDATA\pnpm\rc", "$env:USERPROFILE\.config\pnpm\rc", "$env:USERPROFILE\.npmrc"); Pattern = '(?i)^\s*store-dir\s*=\s*(.+)$' },
+        @{ Tool = 'maven'; EnvVar = '';                 Paths = @("$env:USERPROFILE\.m2\settings.xml");                             Pattern = '(?i)<localRepository>([^<]+)</localRepository>' }
+    )
+    $rows = New-Object System.Collections.Generic.List[object]
+    foreach ($c in $checks) {
+        $envVal = if ($c.EnvVar) { Get-EffectiveEnvVar -Name $c.EnvVar } else { $null }
+        $foundPath = $null; $settingVal = $null
+        foreach ($cand in $c.Paths) {
+            if (Test-Path -LiteralPath $cand -PathType Leaf) {
+                $foundPath = $cand
+                $m = Select-String -LiteralPath $cand -Pattern $c.Pattern -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($m -and $m.Matches.Count -gt 0) {
+                    $settingVal = $m.Matches[0].Groups[1].Value.Trim().Trim('"', "'")
+                }
+                break
+            }
+        }
+        $needsBackstop = ($null -ne $envVal -and -not $settingVal)
+        $rows.Add([PSCustomObject]@{
+            Tool          = $c.Tool
+            EnvVar        = $c.EnvVar
+            EnvValue      = $envVal
+            ConfigPath    = $foundPath
+            ConfigValue   = $settingVal
+            NeedsBackstop = $needsBackstop
+        })
+    }
+    return @($rows.ToArray())
+}
+
+function Get-StorageSenseStatus {
+    <# Read-only check of Windows Storage Sense cadence and Recycle Bin / Downloads retention policy. #>
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy'
+    if (-not (Test-Path -LiteralPath $key)) {
+        return [PSCustomObject]@{ Available = $false; Enabled = $false; CadenceDays = $null; RecycleBinDays = $null; DownloadsDays = $null; CadenceLabel = 'NotConfigured' }
+    }
+    $props = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+    $enabled = ($null -ne $props.'01' -and [int]$props.'01' -eq 1)
+    $cadence = if ($null -ne $props.'2048') { [int]$props.'2048' } else { $null }
+    $recycle = if ($null -ne $props.'256')  { [int]$props.'256' }  else { $null }
+    $dlDays  = if ($null -ne $props.'32')   { [int]$props.'32' }   else { $null }
+    $label = switch ($cadence) {
+        0  { 'LowDiskOnly(0)' }
+        1  { 'Daily(1d)' }
+        7  { 'Weekly(7d)' }
+        30 { 'Monthly(30d)' }
+        default { if ($null -eq $cadence) { 'Default(LowDiskOnly)' } else { "${cadence}d" } }
+    }
+    return [PSCustomObject]@{
+        Available      = $true
+        Enabled        = $enabled
+        CadenceDays    = $cadence
+        CadenceLabel   = $label
+        RecycleBinDays = $recycle
+        DownloadsDays  = $dlDays
+    }
+}
+
+function Find-WslAndDockerVhdx {
+    <# Auto-discovers WSL2 and Docker Desktop VHDX files without hardcoded user paths or starting Docker/WSL. #>
+    param([string[]]$Drives = @())
+    $candidates = New-Object System.Collections.Generic.List[string]
+    # 1. WSL2 registry BasePath entries
+    $lxssKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss'
+    if (Test-Path -LiteralPath $lxssKey) {
+        foreach ($sub in @(Get-ChildItem -LiteralPath $lxssKey -ErrorAction SilentlyContinue)) {
+            $bp = (Get-ItemProperty -LiteralPath $sub.PSPath -Name BasePath -ErrorAction SilentlyContinue).BasePath
+            if ($bp) {
+                $cleanBp = $bp -replace '^\\\\\?\\', ''
+                if (Test-Path -LiteralPath $cleanBp) { $candidates.Add($cleanBp) }
+            }
+        }
+    }
+    # 2. Docker Desktop settings dataFolder (read-only metadata)
+    foreach ($sf in @("$env:APPDATA\Docker\settings-store.json", "$env:APPDATA\Docker\settings.json")) {
+        if (Test-Path -LiteralPath $sf -PathType Leaf) {
+            try {
+                $dj = Get-Content -LiteralPath $sf -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($dj.dataFolder -and (Test-Path -LiteralPath $dj.dataFolder)) { $candidates.Add([string]$dj.dataFolder) }
+                if ($dj.DataFolder -and (Test-Path -LiteralPath $dj.DataFolder)) { $candidates.Add([string]$dj.DataFolder) }
+            } catch {}
+        }
+    }
+    # 3. Standard Docker LocalAppData & Services roots on fixed drives
+    if (Test-Path -LiteralPath "$env:LOCALAPPDATA\Docker\wsl") { $candidates.Add("$env:LOCALAPPDATA\Docker\wsl") }
+    foreach ($dl in $Drives) {
+        foreach ($rel in @('Services', 'WSL', 'Docker')) {
+            $p = "${dl}:\$rel"
+            if (Test-Path -LiteralPath $p) { $candidates.Add($p) }
+        }
+    }
+
+    $seen = @{}
+    $found = New-Object System.Collections.Generic.List[object]
+    foreach ($root in ($candidates | Sort-Object -Unique)) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $root -Recurse -Depth 4 -Filter '*.vhdx' -File -ErrorAction SilentlyContinue)) {
+            $k = $f.FullName.ToLowerInvariant()
+            if ($seen.ContainsKey($k)) { continue }
+            $seen[$k] = $true
+            $found.Add([PSCustomObject]@{
+                Name      = $f.Name
+                FullName  = $f.FullName
+                GB        = [math]::Round($f.Length / 1GB, 2)
+                IsBackup  = ($f.FullName -match '(?i)migration-backups|\.bak')
+                AgeDays   = [math]::Round(((Get-Date) - $f.LastWriteTime).TotalDays, 1)
+            })
+        }
+    }
+    return @($found.ToArray() | Sort-Object GB -Descending)
 }

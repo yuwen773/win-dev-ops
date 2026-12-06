@@ -1,0 +1,598 @@
+diff --git a/SKILL.md b/SKILL.md
+index 40dbdef..c079fa4 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -51,7 +51,7 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
+ Run [net-audit.ps1](./scripts/net-audit.ps1) (use `-SkipSpeedtest` for rapid triage):
+ 
+ ```powershell
+-powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\net-audit.ps1"
++pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\net-audit.ps1"
+ ```
+ 
+ Serially collects:
+@@ -77,7 +77,7 @@ If Stage 1 flags `TUN_ICMP_HIJACKED`, `TUN_DNS_HIJACKED`, or `DNS_TIMEOUT_FASTFA
+ the router gateway:
+ 1. Give the user the offline command to run while TUN is off:
+    ```powershell
+-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\offline-baseline.ps1"
++   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\offline-baseline.ps1"
+    ```
+ 2. After the user re-enables TUN, read `%LOCALAPPDATA%\windows-network-ops\logs\offline_baseline_latest.log`.
+ 3. Cross-check TUN-ON vs TUN-OFF before declaring any router, DNS, or cable fault.
+@@ -108,8 +108,10 @@ managed by [net-profile.ps1](./scripts/net-profile.ps1):
+ 
+ - **Inspect profiles & live match**: `-Action List` / `-Action Status`
+ - **Snapshot a newly tuned environment**: `-Action Save -Name <env> -AddCurrentMatchers`
+-- **Preview / switch environment**: `-Action Switch -Name <env>` (Dry-Run default; add
+-  `-Execute -ConfirmedByUser` after approval — clears DNS cache + generates `undo_*.ps1`)
++- **Preview / switch environment**: `-Action Switch -Name <env>` previews IPv4 address changes.
++  Authorized execution (`-Execute -ConfirmedByUser`) takes a full IPv4 snapshot before any DNS
++  mutation and persists undo steps before changes. A deferred IP change produces a partial result
++  (exit code 4) even when the eligible DNS or WLAN changes succeed.
+ - **Auto-detect by Gateway MAC or SSID**: `-Action Auto` (supports wildcards like `Campus-*`)
+ 
+ ## Anti-Pattern Blacklist (Never Do These)
+diff --git a/scripts/apply-net-tweaks.ps1 b/scripts/apply-net-tweaks.ps1
+index 52451b0..b2f7d14 100644
+--- a/scripts/apply-net-tweaks.ps1
++++ b/scripts/apply-net-tweaks.ps1
+@@ -66,7 +66,7 @@ if ($Execute -and $needsAdmin -and -not $isAdmin) {
+     if ($Prefer5GHz)   { $argList += "-Prefer5GHz" }
+ 
+     Write-Host "Requesting Administrator privileges (UAC) for NIC/DNS tweaks..." -ForegroundColor Cyan
+-    Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList ($argList -join " ") -Wait
++    Start-Process -FilePath "pwsh.exe" -Verb RunAs -ArgumentList ($argList -join " ") -Wait
+     if (Test-Path $latestLog) { Get-Content -Path $latestLog -Encoding UTF8 | Write-Host }
+     exit 0
+ }
+diff --git a/scripts/net-audit.ps1 b/scripts/net-audit.ps1
+index be6e3f9..86a7588 100644
+--- a/scripts/net-audit.ps1
++++ b/scripts/net-audit.ps1
+@@ -15,6 +15,7 @@ param(
+ 
+ $ErrorActionPreference = "Continue"
+ . (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "net-common.ps1")
++[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+ 
+ $logDir    = Join-Path $env:LOCALAPPDATA "windows-network-ops\logs"
+ $ts        = Get-Date -Format "yyyyMMdd_HHmmss"
+@@ -44,7 +45,7 @@ Log ("Plane 1 (TUN Adapters Up): " + $(if ($tunUp.Count -gt 0) { ($tunUp | ForEa
+ $winInet = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" -ErrorAction SilentlyContinue
+ Log ("Plane 2 (WinINET): ProxyEnable=$($winInet.ProxyEnable) | ProxyServer=$($winInet.ProxyServer) | AutoConfigURL=$($winInet.AutoConfigURL)")
+ 
+-$winHttp = @(netsh.exe winhttp show proxy) -join " "
++$winHttp = @(Invoke-NativeOemText -FilePath 'netsh.exe' -ArgumentList @('winhttp', 'show', 'proxy')) -join " "
+ Log ("Plane 3 (WinHTTP): " + ($winHttp -replace "\s+", " ").Trim())
+ 
+ Log "Plane 4 (Env Proxy Vars):"
+@@ -79,7 +80,7 @@ $physGw = if ($gwInfo.IP) { $gwInfo.IP } else { "192.168.1.1" }
+ Log "Physical Default Gateway: $physGw (MAC: $($gwInfo.MAC))"
+ 
+ Log "`n--- L2 ARP Table ---"
+-Log ((arp.exe -a) | Out-String)
++Log ((Invoke-NativeOemText -FilePath 'arp.exe' -ArgumentList @('-a')) | Out-String)
+ 
+ # 1. Physical NIC Advanced Properties & Native WlanScan BSS IE
+ Log "`n=== [1/5] Physical NIC Properties & Deep Wi-Fi Scan ==="
+@@ -92,7 +93,7 @@ if ($wlanName) {
+     Log (Get-NetAdapterAdvancedProperty -Name $wlanName -ErrorAction SilentlyContinue | Where-Object { $_.RegistryKeyword -in @("RoamingPreferredBandType", "RoamAggressiveness", "ChannelWidth24", "ChannelWidth52") } | Select-Object DisplayName, RegistryKeyword, DisplayValue | Format-Table -AutoSize | Out-String -Width 160)
+ }
+ Log "--- netsh wlan show interfaces ---"
+-Log ((netsh.exe wlan show interfaces) | Out-String)
++Log ((Invoke-NativeOemText -FilePath 'netsh.exe' -ArgumentList @('wlan', 'show', 'interfaces')) | Out-String)
+ 
+ if (-not $SkipWifiScan) {
+     $wlanCode = @"
+@@ -209,17 +210,17 @@ Start-Sleep -Seconds 1
+ 
+ # 3. Serial Ping & Tracert
+ Log "`n=== [3/5] Serial Ping ($PingCount pkts each) & 5-Hop Tracert ==="
+-$pGw = @(ping.exe -n $PingCount $physGw)
++$pGw = @(Invoke-NativeOemText -FilePath 'ping.exe' -ArgumentList @('-n', $PingCount, $physGw))
+ Log (Parse-PingStats -Target $physGw -Lines $pGw -Sent $PingCount)
+ Start-Sleep -Seconds 1
+-$pCf = @(ping.exe -n $PingCount 1.1.1.1)
++$pCf = @(Invoke-NativeOemText -FilePath 'ping.exe' -ArgumentList @('-n', $PingCount, '1.1.1.1'))
+ Log (Parse-PingStats -Target "1.1.1.1" -Lines $pCf -Sent $PingCount)
+ Start-Sleep -Seconds 1
+ Log "--- tracert -h 5 -d 1.1.1.1 ---"
+-Log ((tracert.exe -h 5 -d 1.1.1.1) | Out-String)
++Log ((Invoke-NativeOemText -FilePath 'tracert.exe' -ArgumentList @('-h', '5', '-d', '1.1.1.1')) | Out-String)
+ Start-Sleep -Seconds 1
+ Log "--- tracert -h 5 -d 223.5.5.5 ---"
+-Log ((tracert.exe -h 5 -d 223.5.5.5) | Out-String)
++Log ((Invoke-NativeOemText -FilePath 'tracert.exe' -ArgumentList @('-h', '5', '-d', '223.5.5.5')) | Out-String)
+ 
+ Start-Sleep -Seconds 1
+ 
+diff --git a/scripts/net-common.ps1 b/scripts/net-common.ps1
+index 41881b5..a215232 100644
+--- a/scripts/net-common.ps1
++++ b/scripts/net-common.ps1
+@@ -6,11 +6,82 @@
+ $script:Utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+ $script:VirtualNicPattern = 'Virtual|Hyper-V|VMware|VirtualBox|TAP|TUN|Wintun|sing-tun|WireGuard|Tailscale|ZeroTier|Bluetooth|Loopback|Pseudo|Npcap|KM-TEST|RAS|WAN Miniport'
+ 
++# Native Windows tools (netsh/arp/ping/tracert) emit localized text in either the
++# console code page or UTF-8 depending on the terminal. PowerShell's own decoder
++# guesses wrong in redirected/CI shells, turning zh-CN text into mojibake. Capture
++# raw bytes and decode strictly as UTF-8 first, falling back to the OEM code page.
++$script:NativeOemEncoding = try {
++    [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
++} catch {
++    [System.Text.Encoding]::Default
++}
++$script:StrictUtf8 = [System.Text.UTF8Encoding]::new($false, $true)
++
++function ConvertFrom-NativeOutputBytes {
++    param([byte[]]$Bytes)
++    if (-not $Bytes -or $Bytes.Length -eq 0) { return @() }
++    try {
++        $text = $script:StrictUtf8.GetString($Bytes)
++    } catch {
++        $text = $script:NativeOemEncoding.GetString($Bytes)
++    }
++    return @($text -split "`r?`n")
++}
++
++function Invoke-NativeOemText {
++    param(
++        [Parameter(Mandatory = $true)][string]$FilePath,
++        [string[]]$ArgumentList = @()
++    )
++    $psi = [System.Diagnostics.ProcessStartInfo]::new()
++    $psi.FileName = $FilePath
++    $psi.Arguments = ($ArgumentList | ForEach-Object {
++        if ([string]$_ -match '\s') { '"' + ([string]$_).Replace('"', '\"') + '"' } else { [string]$_ }
++    }) -join ' '
++    $psi.UseShellExecute = $false
++    $psi.RedirectStandardOutput = $true
++    $psi.RedirectStandardError = $true
++    $process = [System.Diagnostics.Process]::Start($psi)
++    $outBuffer = [System.IO.MemoryStream]::new()
++    $errBuffer = [System.IO.MemoryStream]::new()
++    try {
++        $outTask = $process.StandardOutput.BaseStream.CopyToAsync($outBuffer)
++        $errTask = $process.StandardError.BaseStream.CopyToAsync($errBuffer)
++        $process.WaitForExit()
++        $null = $outTask.GetAwaiter().GetResult()
++        $null = $errTask.GetAwaiter().GetResult()
++        $lines = @(ConvertFrom-NativeOutputBytes $outBuffer.ToArray())
++        $errLines = @(ConvertFrom-NativeOutputBytes $errBuffer.ToArray() | Where-Object { $_ })
++        if ($errLines.Count -gt 0 -and $process.ExitCode -ne 0) {
++            foreach ($line in $errLines) { [Console]::Error.WriteLine((Protect-NetworkLogText $line)) }
++        }
++        return $lines
++    } finally {
++        $outBuffer.Dispose()
++        $errBuffer.Dispose()
++        $process.Dispose()
++    }
++}
++
++function Protect-NetworkLogText {
++    param([string]$Text)
++
++    # A PAC URL can carry secrets in its path or query as well as its user info.
++    $Text = $Text -replace '(\bAutoConfigURL=)(?=[^\s|])[^\r\n]+?(?=\s+\|\s+|[\r\n]|$)', '$1[CONFIGURED]'
++    # Proxy entries can omit the scheme and WinINET can list several endpoints.
++    $prefix = '\b[a-z][a-z0-9+.-]*://|\b(?:(?:https?|all)_proxy|ProxyServer|https?|ftp|socks\d?h?)=\s*'
++    $userInfo = '(?:(?!;\s*[a-z][a-z0-9+._-]*=)[^\s/?#|])+@'
++    $Text = $Text -replace "(?<prefix>$prefix)$userInfo", '${prefix}[REDACTED]@'
++    # Native tools can print an unlabelled user:password@host endpoint.
++    $Text -replace '(^|\s)[^:/@\s;=]+:[^/\s]*@', '$1[REDACTED]@'
++}
++
+ function Write-NetLog {
+     param(
+         [string]$Text,
+         [string]$LogFile
+     )
++    $Text = Protect-NetworkLogText $Text
+     Write-Host $Text
+     if ($LogFile) {
+         [System.IO.File]::AppendAllText($LogFile, ($Text + "`r`n"), $script:Utf8NoBom)
+@@ -73,7 +144,7 @@ function Get-ActiveTunAdapters {
+ }
+ 
+ function Get-CurrentWifiSsid {
+-    $lines = @(netsh.exe wlan show interfaces 2>$null)
++    $lines = @(Invoke-NativeOemText -FilePath 'netsh.exe' -ArgumentList @('wlan', 'show', 'interfaces'))
+     foreach ($l in $lines) {
+         if ($l -match '^\s*SSID\s*:\s*(.+)$' -and $l -notmatch 'BSSID') {
+             return $matches[1].Trim()
+@@ -88,7 +159,7 @@ function Get-PhysicalGatewayInfo {
+         Sort-Object RouteMetric, InterfaceMetric | Select-Object -First 1).NextHop
+     $mac = ""
+     if ($gw) {
+-        $arpLines = @(arp.exe -a $gw 2>$null)
++        $arpLines = @(Invoke-NativeOemText -FilePath 'arp.exe' -ArgumentList @('-a', $gw))
+         foreach ($line in $arpLines) {
+             if ($line -match ([regex]::Escape($gw) + '\s+([0-9a-fA-F]{2}(?:-[0-9a-fA-F]{2}){5})')) {
+                 $mac = $matches[1].ToLower()
+@@ -187,12 +258,13 @@ function Clear-UserProxyEnvVars {
+     foreach ($k in $keys) {
+         $cur = [Environment]::GetEnvironmentVariable($k, 'User')
+         if ($null -ne $cur) {
+-            $undoLines += "[Environment]::SetEnvironmentVariable('$k', '$cur', 'User')"
++            $literal = $cur.Replace("'", "''")
++            $undoLines += "[Environment]::SetEnvironmentVariable('$k', '$literal', 'User')"
+             if ($Execute) {
+                 [Environment]::SetEnvironmentVariable($k, $null, 'User')
+-                $actions += "[APPLIED] Removed User env $k (was: $cur)"
++                $actions += "[APPLIED] Removed User env $k"
+             } else {
+-                $actions += "[DRY-RUN] Would remove User env $k (current: $cur)"
++                $actions += "[DRY-RUN] Would remove User env $k"
+             }
+         }
+     }
+diff --git a/scripts/net-profile.ps1 b/scripts/net-profile.ps1
+index 2d31623..a20415b 100644
+--- a/scripts/net-profile.ps1
++++ b/scripts/net-profile.ps1
+@@ -22,7 +22,8 @@ param(
+ 
+ $ErrorActionPreference = "Stop"
+ $scriptPath = $MyInvocation.MyCommand.Path
+-. (Join-Path (Split-Path -Parent $scriptPath) "net-common.ps1")
++. (Join-Path $PSScriptRoot "net-common.ps1")
++. (Join-Path $PSScriptRoot "plan-journal.ps1")
+ 
+ $baseDir    = Join-Path $env:LOCALAPPDATA "windows-network-ops"
+ $profileDir = Join-Path $baseDir "profiles"
+@@ -36,35 +37,39 @@ $wlanName = $nics.WlanName
+ function Get-NicDnsConfig {
+     param([string]$Alias)
+     if (-not $Alias) { return $null }
+-    $adapter = Get-NetAdapter -Name $Alias -ErrorAction SilentlyContinue
+-    if (-not $adapter) { return $null }
+-    $guid = $adapter.InterfaceGuid
+-    $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid"
+-    $staticNs = ""
+     try {
+-        $reg = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
+-        if ($reg -and $reg.NameServer) { $staticNs = $reg.NameServer.Trim() }
+-    } catch {}
+-    $liveDns = @((Get-DnsClientServerAddress -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
+-    $mode = if ($staticNs -ne "") { "Static" } else { "DHCP" }
+-    $servers = if ($mode -eq "Static") { @($staticNs -split '[,\s]+' | Where-Object { $_ -ne "" }) } else { @() }
+-    $ipIf = Get-NetIPInterface -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction SilentlyContinue
+-    $dhcpIp = if ($ipIf -and $ipIf.Dhcp -eq "Disabled") { "Static" } else { "DHCP" }
+-    $staticIpObj = $null
+-    if ($dhcpIp -eq "Static") {
+-        $addr = Get-NetIPAddress -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1
+-        $gw   = (Get-NetRoute -InterfaceAlias $Alias -DestinationPrefix "0.0.0.0/0" -ErrorAction SilentlyContinue | Select-Object -First 1).NextHop
+-        if ($addr) {
+-            $staticIpObj = [PSCustomObject]@{ IPAddress = $addr.IPAddress; PrefixLength = $addr.PrefixLength; Gateway = $gw }
++        $adapter = Get-NetAdapter -Name $Alias -ErrorAction Stop
++        $guid = $adapter.InterfaceGuid
++        $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid"
++        $reg = Get-ItemProperty -LiteralPath $regPath -ErrorAction Stop
++        $staticNs = ([string]$reg.NameServer).Trim()
++        $liveDns = @((Get-DnsClientServerAddress -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction Stop).ServerAddresses)
++        $mode = if ($staticNs) { "Static" } else { "DHCP" }
++        $servers = @($staticNs -split '[,\s]+' | Where-Object { $_ })
++        $ipIf = Get-NetIPInterface -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction Stop
++        $dhcpIp = if ($ipIf.Dhcp -eq "Disabled") { "Static" } else { "DHCP" }
++        $addresses = @(Get-NetIPAddress -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction Stop |
++            Select-Object IPAddress, PrefixLength, PrefixOrigin, SuffixOrigin, SkipAsSource)
++        $gateways = @(Get-NetRoute -InterfaceAlias $Alias -AddressFamily IPv4 -ErrorAction Stop |
++            Where-Object DestinationPrefix -eq '0.0.0.0/0' | Select-Object NextHop, RouteMetric)
++        $staticIpObj = if ($dhcpIp -eq "Static" -and $addresses.Count -gt 0) {
++            [pscustomobject]@{ IPAddress = $addresses[0].IPAddress; PrefixLength = $addresses[0].PrefixLength; Gateway = ($gateways | Select-Object -First 1).NextHop }
+         }
+-    }
+-    return [PSCustomObject]@{
+-        InterfaceAlias = $Alias
+-        IpMode         = $dhcpIp
+-        StaticIp       = $staticIpObj
+-        DnsMode        = $mode
+-        DnsServers     = $servers
+-        LiveDns        = $liveDns
++        [pscustomobject]@{
++            InterfaceAlias = $Alias
++            InterfaceGuid  = $guid
++            InterfaceIndex = $adapter.InterfaceIndex
++            IpMode         = $dhcpIp
++            StaticIp       = $staticIpObj
++            Addresses      = $addresses
++            DefaultRoutes  = $gateways
++            DnsMode        = $mode
++            DnsServers     = $servers
++            LiveDns        = $liveDns
++        }
++    } catch {
++        Write-Warning "IPv4 adapter state unavailable for '$Alias'."
++        return $null
+     }
+ }
+ 
+@@ -274,26 +279,17 @@ if ($Execute -and -not $ConfirmedByUser) {
+ }
+ 
+ $prof = Get-Content -Path $profilePath -Raw -Encoding UTF8 | ConvertFrom-Json
+-$ts = Get-Date -Format "yyyyMMdd_HHmmss"
++$ts = "{0}_{1}" -f (Get-Date -Format "yyyyMMdd_HHmmss"), [guid]::NewGuid().ToString("N").Substring(0, 8)
+ $logFile   = Join-Path $logDir "profile_switch_$ts.log"
+ $latestLog = Join-Path $logDir "profile_switch_latest.log"
+ $undoFile  = if ($PreUndoFile) { $PreUndoFile } else { Join-Path $logDir "undo_profile_switch_$ts.ps1" }
+ 
+-# Execute User-scoped HKCU proxy cleanup BEFORE UAC elevation
+-$userProxyResult = $null
+-if ($prof.ClearProxyEnv -and -not $Elevated) {
+-    $userProxyResult = Clear-UserProxyEnvVars -Execute:$Execute
+-}
++# Merely inspect current-user proxy values before UAC. Apply after a successful elevation.
++$userProxyResult = if ($prof.ClearProxyEnv -and -not $Elevated) { Clear-UserProxyEnvVars }
+ 
+ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
++if ($Execute -and $Elevated -and -not $isAdmin) { throw 'The elevated profile runner does not have Administrator privileges.' }
+ if ($Execute -and -not $isAdmin) {
+-    $seedUndo = @(
+-        "# Auto-generated rollback before switching to profile '$($prof.Name)' at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
+-        '$ErrorActionPreference = "Continue"'
+-    )
+-    if ($userProxyResult -and $userProxyResult.UndoLines.Count -gt 0) { $seedUndo += $userProxyResult.UndoLines }
+-    [System.IO.File]::WriteAllText($undoFile, ($seedUndo -join "`r`n") + "`r`n", $script:Utf8NoBom)
+-
+     $argList = @(
+         "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$scriptPath`"",
+         "-Action", "Switch", "-Name", "`"$Name`"", "-Execute", "-ConfirmedByUser", "-Elevated",
+@@ -302,9 +298,16 @@ if ($Execute -and -not $isAdmin) {
+     if ($ethName)  { $argList += @("-EthernetName", "`"$ethName`"") }
+     if ($wlanName) { $argList += @("-WlanName", "`"$wlanName`"") }
+     Write-Host "Requesting Administrator privileges (UAC) to switch network profile to '$Name'..." -ForegroundColor Cyan
+-    Start-Process -FilePath "powershell.exe" -Verb RunAs -ArgumentList ($argList -join " ") -Wait
+-    if (Test-Path $latestLog) { Get-Content -Path $latestLog -Encoding UTF8 | Write-Host }
+-    exit 0
++    $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -Verb RunAs -ArgumentList ($argList -join " ") -Wait -PassThru
++    if ($process.ExitCode -notin @(0, 4)) { exit $process.ExitCode }
++    if ($userProxyResult.UndoLines.Count -gt 0) {
++        $content = [IO.File]::ReadAllText($undoFile)
++        Write-AtomicPlanText -Path $undoFile -Text (('$ErrorActionPreference = "Stop"' + [Environment]::NewLine) +
++            ($userProxyResult.UndoLines -join [Environment]::NewLine) + [Environment]::NewLine + $content)
++        $proxyApply = Clear-UserProxyEnvVars -Execute
++        $proxyApply.Actions | Write-Host
++    }
++    exit $process.ExitCode
+ }
+ 
+ Initialize-NetLogFile -LogFile $logFile
+@@ -317,67 +320,66 @@ Log "Auto-NICs: Ethernet='$ethName' | WLAN='$wlanName'"
+ if ($prof.Description) { Log "Description: $($prof.Description)" }
+ Log "============================================================"
+ 
+-$undoLines = if ($PreUndoFile -and (Test-Path $PreUndoFile)) {
+-    @(Get-Content -Path $PreUndoFile -Encoding UTF8)
+-} else {
+-    @(
+-        "# Auto-generated rollback before switching to profile '$($prof.Name)' at $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')",
+-        '$ErrorActionPreference = "Continue"'
+-    )
++$undoHeader = @('#requires -Version 7.0', '$ErrorActionPreference = "Stop"')
++$undoSteps = [System.Collections.Generic.List[string]]::new()
++$ipDeferred = $false
++$snapshotFile = [IO.Path]::ChangeExtension($undoFile, '.ipv4.json')
++$roles = @(@{ Entry = $prof.Ethernet; Alias = $ethName }, @{ Entry = $prof.Wlan; Alias = $wlanName })
++$targets = foreach ($pair in $roles) {
++    if (-not $pair.Entry -or -not $pair.Alias) { continue }
++    $current = Get-NicDnsConfig -Alias $pair.Alias
++    if (-not $current) {
++        if ($Execute) { throw "Cannot switch DNS without an adapter snapshot for '$($pair.Alias)'." }
++        Log "[UNAVAILABLE] $($pair.Alias) could not be inspected."
++        continue
++    }
++    @{ Entry = $pair.Entry; State = $current }
+ }
+-
+-if ($userProxyResult) {
+-    foreach ($a in $userProxyResult.Actions) { Log $a }
+-    if (-not $PreUndoFile) { $undoLines += $userProxyResult.UndoLines }
++if ($Execute) {
++    $states = @($targets | ForEach-Object { $_.State })
++    Write-AtomicPlanText -Path $snapshotFile -Text (ConvertTo-Json -InputObject $states -Depth 6)
++    Save-PlanUndo -Path $undoFile -Header $undoHeader -Steps @()
+ }
+ 
+-# 1. Apply IP & DNS dynamically mapped to discovered physical Ethernet and WLAN
+-$roleMap = @(
+-    @{ Entry = $prof.Ethernet; Alias = $ethName },
+-    @{ Entry = $prof.Wlan;     Alias = $wlanName }
+-)
+-foreach ($pair in $roleMap) {
+-    $entry = $pair.Entry
+-    $alias = $pair.Alias
+-    if (-not $entry -or -not $alias) { continue }
+-    $cur = Get-NicDnsConfig -Alias $alias
+-    if (-not $cur) { Log "[SKIP] Adapter '$alias' not found."; continue }
+-
+-    if ($cur.DnsMode -eq "Static" -and $cur.DnsServers.Count -gt 0) {
+-        $j = ($cur.DnsServers | ForEach-Object { "'$_'" }) -join ","
+-        $undoLines += "Set-DnsClientServerAddress -InterfaceAlias '$alias' -ServerAddresses @($j)"
++foreach ($target in $targets) {
++    $entry = $target.Entry
++    $cur = $target.State
++    $alias = $cur.InterfaceAlias
++    $aliasLiteral = $alias.Replace("'", "''")
++    $priorDns = if ($cur.DnsMode -eq "Static" -and $cur.DnsServers.Count -gt 0) {
++        $j = ($cur.DnsServers | ForEach-Object { "'" + $_.Replace("'", "''") + "'" }) -join ","
++        "Get-DnsClientServerAddress -InterfaceAlias '$aliasLiteral' -AddressFamily IPv4 | Set-DnsClientServerAddress -ServerAddresses @($j)"
+     } else {
+-        $undoLines += "Set-DnsClientServerAddress -InterfaceAlias '$alias' -ResetServerAddresses"
++        "Get-DnsClientServerAddress -InterfaceAlias '$aliasLiteral' -AddressFamily IPv4 | Set-DnsClientServerAddress -ResetServerAddresses"
+     }
+ 
+     if ($entry.IpMode -eq "DHCP" -and $cur.IpMode -eq "Static") {
+-        if ($Execute) {
+-            Set-NetIPInterface -InterfaceAlias $alias -Dhcp Enabled
+-            Log "[APPLIED] $alias IPv4 -> DHCP"
+-        } else {
+-            Log "[DRY-RUN] Would set $alias IPv4 -> DHCP (current: Static)"
+-        }
++        $ipDeferred = $true
++        Log "[IP PREVIEW ONLY] $alias IPv4 would change from Static to DHCP."
+     } elseif ($entry.IpMode -eq "Static" -and $entry.StaticIp) {
+-        if ($Execute) {
+-            Get-NetIPAddress -InterfaceAlias $alias -AddressFamily IPv4 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
+-            New-NetIPAddress -InterfaceAlias $alias -IPAddress $entry.StaticIp.IPAddress -PrefixLength $entry.StaticIp.PrefixLength -DefaultGateway $entry.StaticIp.Gateway | Out-Null
+-            Log "[APPLIED] $alias IPv4 -> Static $($entry.StaticIp.IPAddress)/$($entry.StaticIp.PrefixLength) GW $($entry.StaticIp.Gateway)"
+-        } else {
+-            Log "[DRY-RUN] Would set $alias IPv4 -> Static $($entry.StaticIp.IPAddress)/$($entry.StaticIp.PrefixLength)"
++        if ($cur.IpMode -ne 'Static' -or $entry.StaticIp.IPAddress -ne $cur.StaticIp.IPAddress -or
++            $entry.StaticIp.PrefixLength -ne $cur.StaticIp.PrefixLength -or $entry.StaticIp.Gateway -ne $cur.StaticIp.Gateway) {
++            $ipDeferred = $true
++            Log "[IP PREVIEW ONLY] $alias IPv4 would change to $($entry.StaticIp.IPAddress)/$($entry.StaticIp.PrefixLength) via $($entry.StaticIp.Gateway)."
+         }
+     }
+ 
++    if ($Execute) {
++        $undoSteps.Add($priorDns)
++        Save-PlanUndo -Path $undoFile -Header $undoHeader -Steps $undoSteps.ToArray()
++    }
++
+     $targetDns = @($entry.DnsServers | Where-Object { $_ })
+     if ($entry.DnsMode -eq "Static" -and $targetDns.Count -gt 0) {
+         if ($Execute) {
+-            Set-DnsClientServerAddress -InterfaceAlias $alias -ServerAddresses $targetDns
++            Get-DnsClientServerAddress -InterfaceAlias $alias -AddressFamily IPv4 | Set-DnsClientServerAddress -ServerAddresses $targetDns
+             Log "[APPLIED] $alias IPv4 DNS -> Static ($($targetDns -join ', '))"
+         } else {
+             Log "[DRY-RUN] Would set $alias IPv4 DNS -> Static ($($targetDns -join ', ')) [current: $($cur.DnsMode) ($($cur.LiveDns -join ', '))]"
+         }
+     } else {
+         if ($Execute) {
+-            Set-DnsClientServerAddress -InterfaceAlias $alias -ResetServerAddresses
++            Get-DnsClientServerAddress -InterfaceAlias $alias -AddressFamily IPv4 | Set-DnsClientServerAddress -ResetServerAddresses
+             Log "[APPLIED] $alias IPv4 DNS -> DHCP (Auto)"
+         } else {
+             Log "[DRY-RUN] Would set $alias IPv4 DNS -> DHCP (Auto) [current: $($cur.DnsMode) ($($cur.LiveDns -join ', '))]"
+@@ -399,8 +401,11 @@ if ($prof.WlanTuning -and $wlanName) {
+         $resolved = Resolve-NicPropertyDisplayValue -ValidValues $prop.ValidDisplayValues -SemanticOrRaw $item.Target
+         if (-not $resolved) { Log "[SKIP] No matching display value on $wlanName for $($item.Key)='$($item.Target)'"; continue }
+         if ($resolved -ne $prop.DisplayValue) {
+-            $undoLines += "Set-NetAdapterAdvancedProperty -Name '$wlanName' -RegistryKeyword '$($item.Key)' -DisplayValue '$($prop.DisplayValue)'"
+             if ($Execute) {
++                $wlanLiteral = $wlanName.Replace("'", "''")
++                $displayLiteral = ([string]$prop.DisplayValue).Replace("'", "''")
++                $undoSteps.Add("Set-NetAdapterAdvancedProperty -Name '$wlanLiteral' -RegistryKeyword '$($item.Key)' -DisplayValue '$displayLiteral'")
++                Save-PlanUndo -Path $undoFile -Header $undoHeader -Steps $undoSteps.ToArray()
+                 Set-NetAdapterAdvancedProperty -Name $wlanName -RegistryKeyword $item.Key -DisplayValue $resolved
+                 Log "[APPLIED] $wlanName $($item.Key): $($prop.DisplayValue) -> $resolved"
+             } else {
+@@ -413,13 +418,19 @@ if ($prof.WlanTuning -and $wlanName) {
+ }
+ 
+ if ($Execute) {
+-    Clear-DnsClientCache -ErrorAction SilentlyContinue
+-    Log "[APPLIED] Cleared Windows DNS client cache."
+-    $undoLines += "Clear-DnsClientCache -ErrorAction SilentlyContinue"
+-    [System.IO.File]::WriteAllText($undoFile, ($undoLines -join "`r`n") + "`r`n", $script:Utf8NoBom)
++    if ($userProxyResult.UndoLines.Count -gt 0) {
++        foreach ($line in $userProxyResult.UndoLines) { $undoSteps.Add($line) }
++        Save-PlanUndo -Path $undoFile -Header $undoHeader -Steps $undoSteps.ToArray()
++        $userProxyResult = Clear-UserProxyEnvVars -Execute
++    }
++    Clear-DnsClientCache
+     Log "[ROLLBACK READY] $undoFile"
+ }
+-
+-if ($prof.Notes) { Log "`n[Profile Notes] $($prof.Notes)" }
++if ($userProxyResult) { foreach ($line in $userProxyResult.Actions) { Log $line } }
++if ($prof.Notes) { Log "Profile notes: $($prof.Notes)" }
+ Copy-Item -Force $logFile $latestLog
+-Log "`nFinished [$mode]. Log: $latestLog"
++if ($Execute -and $ipDeferred) {
++    Log '[PARTIAL] DNS and eligible settings were applied. IPv4 address changes remain preview-only.'
++    exit 4
++}
++Log "Finished [$mode]. Log: $latestLog"
+diff --git a/scripts/offline-baseline.ps1 b/scripts/offline-baseline.ps1
+index 1a0db1d..815ed93 100644
+--- a/scripts/offline-baseline.ps1
++++ b/scripts/offline-baseline.ps1
+@@ -13,6 +13,7 @@ param(
+ 
+ $ErrorActionPreference = "Continue"
+ . (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "net-common.ps1")
++[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+ 
+ $logDir    = Join-Path $env:LOCALAPPDATA "windows-network-ops\logs"
+ $ts        = Get-Date -Format "yyyyMMdd_HHmmss"
+@@ -57,23 +58,23 @@ if (-not $SpeedtestOnly) {
+         $dns4 = @((Get-DnsClientServerAddress -InterfaceAlias $nic.Name -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses) -join ", "
+         Log ("NIC [{0}] IPv4={1} | DNS4={2}" -f $nic.Name, $v4, $dns4)
+     }
+-    Log ((arp.exe -a) | Out-String)
++    Log ((Invoke-NativeOemText -FilePath 'arp.exe' -ArgumentList @('-a')) | Out-String)
+ 
+     Start-Sleep -Seconds 1
+     Log "`n=== [1/4] Serial Ping Gateway ($gw) $PingCount pkts ==="
+-    $pGw = @(ping.exe -n $PingCount $gw)
++    $pGw = @(Invoke-NativeOemText -FilePath 'ping.exe' -ArgumentList @('-n', $PingCount, $gw))
+     Log (Parse-PingStats -Target $gw -Lines $pGw -Sent $PingCount)
+ 
+     Start-Sleep -Seconds 1
+     Log "`n=== [2/4] Serial Ping 1.1.1.1 $PingCount pkts ==="
+-    $pCf = @(ping.exe -n $PingCount 1.1.1.1)
++    $pCf = @(Invoke-NativeOemText -FilePath 'ping.exe' -ArgumentList @('-n', $PingCount, '1.1.1.1'))
+     Log (Parse-PingStats -Target "1.1.1.1" -Lines $pCf -Sent $PingCount)
+ 
+     Start-Sleep -Seconds 1
+     Log "`n=== [3/4] Serial 5-Hop Tracert (Multi-NAT Check) ==="
+-    Log ((tracert.exe -h 5 -d 1.1.1.1) | Out-String)
++    Log ((Invoke-NativeOemText -FilePath 'tracert.exe' -ArgumentList @('-h', '5', '-d', '1.1.1.1')) | Out-String)
+     Start-Sleep -Seconds 1
+-    Log ((tracert.exe -h 5 -d 223.5.5.5) | Out-String)
++    Log ((Invoke-NativeOemText -FilePath 'tracert.exe' -ArgumentList @('-h', '5', '-d', '223.5.5.5')) | Out-String)
+ 
+     Start-Sleep -Seconds 1
+     Log "`n=== [4/4] Serial DNS Benchmark ==="
+diff --git a/scripts/verify-skill.ps1 b/scripts/verify-skill.ps1
+index 4a25157..e179411 100644
+--- a/scripts/verify-skill.ps1
++++ b/scripts/verify-skill.ps1
+@@ -99,7 +99,7 @@ if ($leaks.Count -eq 0) {
+ }
+ 
+ # 4. Zero-arg Dry-Run Gate (proves dynamic physical NIC discovery works with zero adapter args)
+-$tweakOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "apply-net-tweaks.ps1") -ClearProxyEnv -SetDns "223.5.5.5,119.29.29.29" -TuneEthernet -Prefer5GHz 2>&1)
++$tweakOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "apply-net-tweaks.ps1") -ClearProxyEnv -SetDns "223.5.5.5,119.29.29.29" -TuneEthernet -Prefer5GHz 2>&1)
+ if ($LASTEXITCODE -eq 0 -and ($tweakOut -join "`n") -match "Auto-NIC Ethernet='.+'") {
+     Pass "apply-net-tweaks.ps1 zero-arg Dry-Run OK (auto-discovered physical NICs)"
+ } else {
+@@ -107,19 +107,19 @@ if ($LASTEXITCODE -eq 0 -and ($tweakOut -join "`n") -match "Auto-NIC Ethernet='.
+ }
+ 
+ foreach ($act in @("List", "Status", "Auto")) {
+-    $pOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action $act 2>&1)
++    $pOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action $act 2>&1)
+     if ($LASTEXITCODE -eq 0) { Pass "net-profile.ps1 -Action $act zero-arg OK" }
+     else { Fail "net-profile.ps1 -Action $act failed (exit=$LASTEXITCODE): $($pOut -join ' ')" }
+ }
+ 
+-$swOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action Switch -Name campus 2>&1)
++$swOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action Switch -Name campus 2>&1)
+ if ($LASTEXITCODE -eq 0 -and ($swOut -join "`n") -match "DRY-RUN") {
+     Pass "net-profile.ps1 -Action Switch -Name campus zero-arg Dry-Run OK"
+ } else {
+     # A missing profile is an environment gap, not a broken script: seed the
+     # fixture from the machine's own current state and retry once.
+-    $null = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action Save -Name campus 2>&1)
+-    $swOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action Switch -Name campus 2>&1)
++    $null = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action Save -Name campus 2>&1)
++    $swOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action Switch -Name campus 2>&1)
+     if ($LASTEXITCODE -eq 0 -and ($swOut -join "`n") -match "DRY-RUN") {
+         Pass "net-profile.ps1 -Action Switch -Name campus Dry-Run OK (profile fixture seeded)"
+     } else {
+@@ -130,7 +130,7 @@ if ($LASTEXITCODE -eq 0 -and ($swOut -join "`n") -match "DRY-RUN") {
+ # 5. Optional Live Read-Only Audit Timing & Circuit Breaker Gate
+ if ($RunLiveAudit) {
+     $sw = [System.Diagnostics.Stopwatch]::StartNew()
+-    $aOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-audit.ps1") -PingCount 2 -SkipSpeedtest -SkipWifiScan 2>&1)
++    $aOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-audit.ps1") -PingCount 2 -SkipSpeedtest -SkipWifiScan 2>&1)
+     $sw.Stop()
+     $sec = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+     $txt = $aOut -join "`n"

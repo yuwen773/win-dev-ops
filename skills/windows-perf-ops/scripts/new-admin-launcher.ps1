@@ -12,6 +12,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'plan-journal.ps1')
 . (Join-Path $PSScriptRoot 'perf-common.ps1')
 
 if (-not (Test-Path -LiteralPath $TargetScript)) {
@@ -33,18 +34,15 @@ $wrapperContent = @(
     '#requires -Version 5.1',
     ('. "' + $commonPath + '"'),
     'Disable-ConsoleQuickEdit',
-    ('& "' + $TargetScript + '" ' + $argLine).TrimEnd()
+    '$ErrorActionPreference = "Stop"',
+    '$global:LASTEXITCODE = 0',
+    ('& "' + $TargetScript + '" ' + $argLine).TrimEnd(),
+    'exit $LASTEXITCODE'
 ) -join "`r`n"
 
 Write-Utf8Bom -Path $wrapperPs1 -Text $wrapperContent
 
-$cmdContent = @(
-    '@echo off',
-    ("title $WindowTitle"),
-    ('powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process powershell.exe -Verb RunAs -ArgumentList ''-NoProfile'',''-ExecutionPolicy'',''Bypass'',''-NoExit'',''-File'',''' + $wrapperPs1 + '''"')
-) -join "`r`n"
-
-[System.IO.File]::WriteAllText($OutputCmdPath, $cmdContent, [System.Text.Encoding]::ASCII)
+Write-PlanElevationLauncher -CmdPath $OutputCmdPath -RunnerPath $wrapperPs1 -Title $WindowTitle
 
 Write-Host "Created UAC launcher: $OutputCmdPath" -ForegroundColor Green
 Write-Host "Wrapper script      : $wrapperPs1" -ForegroundColor Cyan

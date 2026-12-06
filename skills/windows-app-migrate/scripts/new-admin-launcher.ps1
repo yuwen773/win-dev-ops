@@ -41,7 +41,7 @@ Write-Utf8Bom -Path $wrapperPs1 -Text $wrapperContent
 $cmdContent = @(
     '@echo off',
     ("title $WindowTitle"),
-    ('powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process powershell.exe -Verb RunAs -ArgumentList ''-NoProfile'',''-ExecutionPolicy'',''Bypass'',''-NoExit'',''-File'',''' + $wrapperPs1 + '''"')
+    ('pwsh.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process pwsh.exe -Verb RunAs -ArgumentList ''-NoProfile'',''-ExecutionPolicy'',''Bypass'',''-NoExit'',''-File'',''' + $wrapperPs1 + '''"')
 ) -join "`r`n"
 
 [System.IO.File]::WriteAllText($OutputCmdPath, $cmdContent, [System.Text.Encoding]::ASCII)

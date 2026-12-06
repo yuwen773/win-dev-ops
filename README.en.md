@@ -19,8 +19,11 @@
 
 ---
 
-<img src="assets/demo.gif" alt="win-dev-ops live verified demo" width="100%" />
-<sub>Live verified replay (9.8s zero-admin 5-pillar read-only scorecard → tag-pinned SHA256 sync check across all 5 canonical repos → 4-runtime manifest bundle). Reproducible via <a href="demo/capture-triage-demo.ps1">demo/capture-triage-demo.ps1</a> and <a href="demo/render_demo_gif.py">demo/render_demo_gif.py</a>.</sub>
+<img src="assets/demo.gif" alt="win-dev-ops read-only triage and Java recovery" width="100%" />
+<sub>
+<b>10-second preview</b> · Read-only triage flags memory pressure. A workstation case shows Java recovering from a failed launch to Corretto 21 LTS.<br/>
+🎬 <a href="https://github.com/yuwen773/win-dev-ops/releases/download/v1.0.0/win-dev-ops-promo.mp4">Full five-act MP4 (28 seconds, 720p / 30 fps)</a> · Generated from the <a href="demo/promo/index.html">HTML stage</a> and <a href="demo/promo/record_promo.py">export script</a>.
+</sub>
 
 ---
 
@@ -28,7 +31,7 @@
 
 | Skill | Role | Canonical Source Repo (Tag-Pinned) | Key Capability |
 |---|---|---|---|
-| **`win-dev-triage`** | **Read-Only Triage** | Native (`v1.0.0`) | ~10s zero-admin 5-pillar RED/YELLOW/GREEN scorecard; zero mutations, hands off to specialists |
+| **`win-dev-triage`** | **Read-Only Triage** | Native (`v1.0.1`) | Five-pillar scorecard with measured, unknown, and skipped states, followed by specialist selection |
 | **`windows-storage-ops`** | **Storage** | [windows-storage-ops](https://github.com/yuwen773/windows-storage-ops) `@v1.1.2` | Deep disk audit, `rstrtmgr.dll` file-lock diagnosis, safe cache cleanup, WSL/Docker relocation |
 | **`windows-network-ops`** | **Network** | [windows-network-ops](https://github.com/yuwen773/windows-network-ops) `@v1.0.0` | 4-plane proxy audit (TUN/WinINET/WinHTTP/Env), Wi-Fi/Mesh BSS IE, offline TUN-OFF baseline, profiles |
 | **`windows-app-migrate`** | **App Boxing** | [windows-app-migrate](https://github.com/yuwen773/windows-app-migrate) `@v1.0.0` | 4-signal ownership attribution, root-installed `.exe`/`.dll` boxing, Win11 Sparse Appx & pointer remap |
@@ -43,7 +46,7 @@
 # Universal (skills.sh — Antigravity, Codex, Claude Code, Cursor, OpenCode)
 npx skills add yuwen773/win-dev-ops
 
-# OpenAI Codex targeted install (also ships native .codex-plugin/plugin.json)
+# Install skill files for Codex
 npx skills add yuwen773/win-dev-ops -g -a codex -y
 
 # Claude Code targeted install (also supports /plugin marketplace add yuwen773/win-dev-ops)
@@ -53,21 +56,30 @@ npx skills add yuwen773/win-dev-ops -g -a claude-code -y
 git clone https://github.com/yuwen773/win-dev-ops "$env:USERPROFILE\.gemini\config\plugins\win-dev-ops"
 ```
 
+For native Codex plugin installation, run these commands from the downloaded bundle:
+
+```powershell
+codex plugin marketplace add .
+codex plugin add win-dev-ops@win-dev-ops
+```
+
 First prompt to try:
 ```text
-Run a 15-second read-only 5-pillar health check on my Windows dev workstation (do not modify anything), show the RED/YELLOW/GREEN scorecard across Storage, Network, App Hygiene, Performance, and Environment, and let me pick which specialist to run next.
+Run a read-only five-pillar health check. Show measured, unknown, and skipped results, then let me select a specialist. Temporary reports are fine. Leave system settings and target files untouched.
 ```
 
 ---
 
 ## Single Source of Truth & Verification
 
-All 5 specialist skills remain canonically maintained in their standalone GitHub repositories and are synced into `win-dev-ops` by exact release tag via [sync-manifest.json](sync-manifest.json) and [scripts/sync-skills.ps1](scripts/sync-skills.ps1) with SHA256 verification.
+The sync verifies both the release tag and full commit in [sync-manifest.json](sync-manifest.json). It stages and verifies all payloads before replacing the skills directory.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-plugin.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\sync-skills.ps1 -SourceMode Remote -Check
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-plugin.ps1
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\sync-skills.ps1 -SourceMode Remote -Check
 ```
+
+CI checks Codex and Claude Code native installation separately from skills.sh. Model routing runs when credentials are available. Release acceptance also covers the Antigravity desktop and clean Windows 10 and 11 environments, including English and Chinese locales, non-admin operation, UAC cancellation, and disconnected recovery.
 
 ---
 

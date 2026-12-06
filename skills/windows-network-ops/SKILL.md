@@ -51,7 +51,7 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
 Run [net-audit.ps1](./scripts/net-audit.ps1) (use `-SkipSpeedtest` for rapid triage):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\net-audit.ps1"
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\net-audit.ps1"
 ```
 
 Serially collects:
@@ -77,7 +77,7 @@ If Stage 1 flags `TUN_ICMP_HIJACKED`, `TUN_DNS_HIJACKED`, or `DNS_TIMEOUT_FASTFA
 the router gateway:
 1. Give the user the offline command to run while TUN is off:
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\offline-baseline.ps1"
+   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\offline-baseline.ps1"
    ```
 2. After the user re-enables TUN, read `%LOCALAPPDATA%\windows-network-ops\logs\offline_baseline_latest.log`.
 3. Cross-check TUN-ON vs TUN-OFF before declaring any router, DNS, or cable fault.
@@ -108,8 +108,10 @@ managed by [net-profile.ps1](./scripts/net-profile.ps1):
 
 - **Inspect profiles & live match**: `-Action List` / `-Action Status`
 - **Snapshot a newly tuned environment**: `-Action Save -Name <env> -AddCurrentMatchers`
-- **Preview / switch environment**: `-Action Switch -Name <env>` (Dry-Run default; add
-  `-Execute -ConfirmedByUser` after approval — clears DNS cache + generates `undo_*.ps1`)
+- **Preview / switch environment**: `-Action Switch -Name <env>` previews IPv4 address changes.
+  Authorized execution (`-Execute -ConfirmedByUser`) takes a full IPv4 snapshot before any DNS
+  mutation and persists undo steps before changes. A deferred IP change produces a partial result
+  (exit code 4) even when the eligible DNS or WLAN changes succeed.
 - **Auto-detect by Gateway MAC or SSID**: `-Action Auto` (supports wildcards like `Campus-*`)
 
 ## Anti-Pattern Blacklist (Never Do These)

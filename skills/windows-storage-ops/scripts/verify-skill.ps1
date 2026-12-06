@@ -114,19 +114,19 @@ try {
     # 4a. Auth gate must block (exit 2) -- expect stderr under Continue
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -Execute -LogDir $logDir 2>&1
+    $null = & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -Execute -LogDir $logDir 2>&1
     $authCode = $LASTEXITCODE
     $ErrorActionPreference = $prevEap
     if ($authCode -ne 2) { throw "Auth gate returned $authCode instead of 2" }
 
     # 4b. Dry-run must not mutate
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -LogDir $logDir 2>&1 | Out-Null
+    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -LogDir $logDir 2>&1 | Out-Null
     if (-not (Test-Path -LiteralPath (Join-Path $srcDir "data.txt")) -or (Test-Path -LiteralPath $dstDir) -or -not (Test-Path "$sbx\junk_with_junction\stale.tmp") -or ($null -ne [Environment]::GetEnvironmentVariable($tmpEnv, 'User'))) {
         throw "Dry-run mutated files or env!"
     }
 
     # 4c. Authorized execute must mutate, preserve junction target (/XJ), preserve no-BOM, set env, & emit log/json/undo
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -Execute -ConfirmedByUser -LogDir $logDir 2>&1 | Out-Null
+    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -Execute -ConfirmedByUser -LogDir $logDir 2>&1 | Out-Null
     $undo = Get-ChildItem $logDir -Filter "undo_*.ps1" | Select-Object -First 1
     $resJson = Get-ChildItem $logDir -Filter "result_*.json" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if ((Test-Path -LiteralPath $srcDir) -or -not (Test-Path -LiteralPath (Join-Path $dstDir "data.txt")) -or -not $undo -or -not $resJson) {
@@ -148,7 +148,7 @@ try {
     }
 
     # 4d. Undo must restore dollar-path moved dir, no-BOM config, & remove newly created env var ($null)
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $undo.FullName 2>&1 | Out-Null
+    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $undo.FullName 2>&1 | Out-Null
     if (-not (Test-Path -LiteralPath (Join-Path $srcDir "data.txt")) -or (Test-Path -LiteralPath $dstDir) -or ([System.IO.File]::ReadAllText("$sbx\app.ini", [System.Text.Encoding]::UTF8).Trim() -ne "path=C:\Old")) {
         throw "Undo failed to restore directory or config state!"
     }

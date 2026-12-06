@@ -1,6 +1,6 @@
 {
   "name": "win-dev-ops",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Evidence-first Windows 10/11 developer workstation operations suite: 15-second 5-pillar read-only triage + 5 reversible specialists (Storage, Network/TUN, App Boxing, Performance/Power, Environment/PATH) with Dry-Run, single UAC, and LIFO rollback.",
   "author": {
     "name": "yuwen773"
@@ -21,10 +21,11 @@
     "devops"
   ],
   "skills": "./skills/",
+  "requires_local_executor": true,
   "interface": {
     "displayName": "Win Dev Ops Suite",
-    "shortDescription": "5-pillar Windows 10/11 developer workstation ops",
-    "longDescription": "All-in-one evidence-first Windows 10/11 workstation toolkit: run a 15-second read-only 5-pillar triage dashboard, then hand off safely to reversible specialists for disk storage, Wi-Fi/TUN/DNS networking, flat-app boxing, Ghost RAM/S0ix performance, and PATH/encoding drift.",
+    "shortDescription": "Windows Workstation Ops",
+    "longDescription": "Diagnose Windows developer workstations across storage, networking, installed apps, performance and power, and development tools. Start with a read-only health check, then preview changes with the relevant specialist. Some changes require administrator approval. Requires Windows 10 or 11, PowerShell 7, and local desktop execution.",
     "developerName": "yuwen773",
     "category": "Developer Tools",
     "capabilities": [
@@ -39,7 +40,21 @@
       "Audit Ghost RAM, Non-Paged Pool, and C drive space without modifying anything"
     ],
     "brandColor": "#0EA5E9",
-    "composerIcon": "./assets/logo.svg",
-    "logo": "./assets/logo.svg"
+    "composerIcon": "./assets/logo.png",
+    "logo": "./assets/logo.png"
+  },
+  "extensions": {
+    "com.openai": {
+      "review": {
+        "prompts": [
+          "Run a Windows workstation health check. Keep it read-only and tell me which checks could not be measured.",
+          "Check whether another Python installation or a Microsoft Store alias is taking precedence on my Windows PATH. Leave my settings alone.",
+          "Check for high non-paged pool memory and show the evidence before suggesting any system changes."
+        ]
+      },
+      "publication": {
+        "release_notes": "Report missing workstation measurements explicitly, redact proxy credentials in network diagnostics, and preserve rollback data before supported system changes. This release declares local Windows execution and uses a PNG listing icon."
+      }
+    }
   }
 }

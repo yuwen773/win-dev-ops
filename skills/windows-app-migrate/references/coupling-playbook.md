@@ -61,7 +61,7 @@ Modern Windows 11 apps register File Explorer context menus using **Sparse Appx 
   4. **Mirror the exact Remove-then-Add sequence in `undo.ps1`**, or rollback will also fail with `0x80073D0B`!
 
 ### 3.3 Non-Interactive Agent Shell Cannot Trigger UAC (`Start-Process -Verb RunAs`)
-Inside AI agent subprocess terminals, `Start-Process powershell.exe -Verb RunAs` often
+Inside AI agent subprocess terminals, `Start-Process pwsh.exe -Verb RunAs` often
 throws `InvalidOperationException: The request is not supported`.
 - **Solution**: Split User-mode actions from Admin actions (`HKLM`, `C:\Users\Public\Desktop`,
   `C:\ProgramData\Microsoft\Windows\Start Menu`, Windows Firewall). Run User-mode actions

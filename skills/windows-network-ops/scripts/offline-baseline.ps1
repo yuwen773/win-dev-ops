@@ -13,6 +13,7 @@ param(
 
 $ErrorActionPreference = "Continue"
 . (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "net-common.ps1")
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $logDir    = Join-Path $env:LOCALAPPDATA "windows-network-ops\logs"
 $ts        = Get-Date -Format "yyyyMMdd_HHmmss"
@@ -57,23 +58,23 @@ if (-not $SpeedtestOnly) {
         $dns4 = @((Get-DnsClientServerAddress -InterfaceAlias $nic.Name -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses) -join ", "
         Log ("NIC [{0}] IPv4={1} | DNS4={2}" -f $nic.Name, $v4, $dns4)
     }
-    Log ((arp.exe -a) | Out-String)
+    Log ((Invoke-NativeOemText -FilePath 'arp.exe' -ArgumentList @('-a')) | Out-String)
 
     Start-Sleep -Seconds 1
     Log "`n=== [1/4] Serial Ping Gateway ($gw) $PingCount pkts ==="
-    $pGw = @(ping.exe -n $PingCount $gw)
+    $pGw = @(Invoke-NativeOemText -FilePath 'ping.exe' -ArgumentList @('-n', $PingCount, $gw))
     Log (Parse-PingStats -Target $gw -Lines $pGw -Sent $PingCount)
 
     Start-Sleep -Seconds 1
     Log "`n=== [2/4] Serial Ping 1.1.1.1 $PingCount pkts ==="
-    $pCf = @(ping.exe -n $PingCount 1.1.1.1)
+    $pCf = @(Invoke-NativeOemText -FilePath 'ping.exe' -ArgumentList @('-n', $PingCount, '1.1.1.1'))
     Log (Parse-PingStats -Target "1.1.1.1" -Lines $pCf -Sent $PingCount)
 
     Start-Sleep -Seconds 1
     Log "`n=== [3/4] Serial 5-Hop Tracert (Multi-NAT Check) ==="
-    Log ((tracert.exe -h 5 -d 1.1.1.1) | Out-String)
+    Log ((Invoke-NativeOemText -FilePath 'tracert.exe' -ArgumentList @('-h', '5', '-d', '1.1.1.1')) | Out-String)
     Start-Sleep -Seconds 1
-    Log ((tracert.exe -h 5 -d 223.5.5.5) | Out-String)
+    Log ((Invoke-NativeOemText -FilePath 'tracert.exe' -ArgumentList @('-h', '5', '-d', '223.5.5.5')) | Out-String)
 
     Start-Sleep -Seconds 1
     Log "`n=== [4/4] Serial DNS Benchmark ==="

@@ -8,7 +8,7 @@
     Supports:
       -SourceMode Local  : Syncs from local sibling repos (default: parent dir of win-dev-ops)
       -SourceMode Remote : Shallow-clones exact pinned tags from GitHub
-      -Check             : Verifies synced skills/<name>/SKILL.md + scripts match source SHA256
+      -Check             : Verifies synced payloads match the pinned sources plus suite adaptations
 #>
 param(
     [ValidateSet('Local', 'Remote')][string]$SourceMode = 'Local',
@@ -29,9 +29,6 @@ if (-not $LocalParentDir) {
 
 $payloadItems = @('SKILL.md', 'scripts', 'references')
 $skillsDir = Join-Path $repoRoot 'skills'
-if (-not (Test-Path -LiteralPath $skillsDir)) {
-    $null = New-Item -ItemType Directory -Path $skillsDir -Force
-}
 
 function Get-TreeHashMap([string]$RootDir) {
     $map = [ordered]@{}
@@ -52,86 +49,141 @@ function Get-TreeHashMap([string]$RootDir) {
     return $map
 }
 
-$tmpCloneRoot = $null
+function Copy-SkillPayload([string]$Source, [string]$Destination) {
+    $null = New-Item -ItemType Directory -Path $Destination -Force
+    Copy-Item -LiteralPath (Join-Path $Source 'SKILL.md') -Destination $Destination -Force
+    foreach ($sub in @('scripts', 'references')) {
+        $subSrc = Join-Path $Source $sub
+        if (Test-Path -LiteralPath $subSrc) {
+            $subDst = Join-Path $Destination $sub
+            $null = & robocopy $subSrc $subDst /E /XD __pycache__ /XF *.pyc *.pyo /NFL /NDL /NJH /NJS
+            if ($LASTEXITCODE -gt 7) { throw "robocopy failed for $subSrc (exit=$LASTEXITCODE)" }
+        }
+    }
+}
+
+function Update-SuitePayload([string]$Payload, [string]$Name) {
+    $patch = Join-Path $PSScriptRoot "patches/$Name.patch"
+    if (Test-Path -LiteralPath $patch) {
+        & git -c core.autocrlf=false -C $Payload apply --ignore-space-change --whitespace=nowarn $patch
+        if ($LASTEXITCODE -ne 0) { throw "Failed to apply the suite patch to $Name" }
+    }
+
+    if ($Name -in @('windows-env-ops', 'windows-network-ops', 'windows-perf-ops', 'windows-storage-ops')) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'plan-journal.ps1') -Destination (Join-Path $Payload 'scripts/plan-journal.ps1')
+    }
+    $legacy = '\bpowershell(?:\.exe)?(?= -NoProfile)|(?<=Start-Process )powershell\.exe(?= -Verb RunAs)|(?<=-FilePath ")powershell\.exe(?=" -Verb RunAs)'
+    foreach ($file in Get-ChildItem -LiteralPath $Payload -Recurse -File -Include '*.ps1', '*.md') {
+        $original = [System.IO.File]::ReadAllText($file.FullName)
+        $updated = $original -creplace $legacy, 'pwsh.exe'
+        if ($updated -cne $original) {
+            $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
+            $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191
+            [System.IO.File]::WriteAllText($file.FullName, $updated, [System.Text.UTF8Encoding]::new($hasBom))
+        }
+    }
+}
+
+function Compare-SkillPayload([string]$Expected, [string]$Actual) {
+    $expectedMap = Get-TreeHashMap $Expected
+    $actualMap = Get-TreeHashMap $Actual
+    $keys = @(@($expectedMap.Keys) + @($actualMap.Keys) | Sort-Object -Unique)
+    foreach ($key in $keys) {
+        if (-not $expectedMap.Contains($key) -or -not $actualMap.Contains($key) -or $expectedMap[$key] -ne $actualMap[$key]) {
+            $key
+        }
+    }
+}
+
+$tempParent = if ($Check) { (Resolve-Path -LiteralPath $env:TEMP).Path } else { $repoRoot }
+$scratch = Join-Path $tempParent ('.skills-sync-' + [guid]::NewGuid().ToString('N'))
+$staged = Join-Path $scratch 'new-skills'
+$backup = Join-Path $repoRoot '.skills-sync-backup'
+$lock = $null
+$lockPath = Join-Path $repoRoot '.skills-sync.lock'
 $driftCount = 0
 
 try {
-    if ($SourceMode -eq 'Remote') {
-        $tmpCloneRoot = Join-Path $env:TEMP ("win_dev_ops_sync_{0}" -f $PID)
-        $null = New-Item -ItemType Directory -Path $tmpCloneRoot -Force
+    if (-not $Check) {
+        $lock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+        if (Test-Path -LiteralPath $backup) {
+            if (Test-Path -LiteralPath $skillsDir) { throw "Previous sync backup remains at $backup. Preserve or remove it before another replacement." }
+            [IO.Directory]::Move($backup, $skillsDir)
+        }
     }
-
+    $null = New-Item -ItemType Directory -Path $scratch
+    if (-not $Check) {
+        Copy-SkillPayload -Source (Join-Path $skillsDir 'win-dev-triage') -Destination (Join-Path $staged 'win-dev-triage')
+    }
     foreach ($spec in $manifest.specialists) {
         $name = [string]$spec.name
         $tag = [string]$spec.tag
+        $commit = [string]$spec.commit
+        if ($name -notmatch '^windows-[a-z-]+$' -or $commit -notmatch '^[0-9a-f]{40}$') {
+            throw 'Every specialist must specify a valid name and a full commit SHA.'
+        }
         $dstDir = Join-Path $skillsDir $name
-
-        $srcDir = $null
         if ($SourceMode -eq 'Local') {
             $srcDir = Join-Path $LocalParentDir $name
-            if (-not (Test-Path -LiteralPath $srcDir)) {
-                throw "Local source repo not found: $srcDir (use -SourceMode Remote to fetch from GitHub)"
-            }
-            $actualTag = (& git -C $srcDir describe --tags --exact-match 2>$null)
-            if ($actualTag -ne $tag) {
-                Write-Warning "$name local HEAD tag is '$actualTag' (manifest pins '$tag')"
-            }
+            if (-not (Test-Path -LiteralPath $srcDir)) { throw "Missing local source for $name." }
         } else {
-            $srcDir = Join-Path $tmpCloneRoot $name
-            & git clone --depth 1 --branch $tag $spec.repo $srcDir 2>&1 | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "Failed to clone $($spec.repo) at tag $tag" }
+            $srcDir = Join-Path $scratch $name
+            & git -c core.autocrlf=false clone --depth 1 --branch $tag -- $spec.repo $srcDir 2>&1 | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "Failed to fetch $name at $tag." }
+        }
+        $head = (& git -C $srcDir rev-parse --verify HEAD 2>$null)
+        $tagCommit = (& git -C $srcDir rev-parse --verify "refs/tags/$tag^{commit}" 2>$null)
+        if ($head -cne $commit -or $tagCommit -cne $commit) {
+            throw "$name HEAD and release tag must both match the pinned commit $commit."
         }
 
-        if ($Check) {
-            if (-not (Test-Path -LiteralPath $dstDir)) {
-                Write-Host "[DRIFT] Missing synced directory: skills/$name" -ForegroundColor Red
-                $driftCount++
-                continue
-            }
-            $srcMap = Get-TreeHashMap $srcDir
-            $dstMap = Get-TreeHashMap $dstDir
-            $allKeys = @((@($srcMap.Keys) + @($dstMap.Keys)) | Select-Object -Unique | Sort-Object)
-            $diffs = @()
-            foreach ($k in $allKeys) {
-                if (-not $srcMap.Contains($k) -or -not $dstMap.Contains($k) -or $srcMap[$k] -ne $dstMap[$k]) {
-                    $diffs += $k
-                }
-            }
-            if ($diffs.Count -gt 0) {
-                Write-Host "[DRIFT] $name ($($diffs.Count) file(s)): $($diffs -join ', ')" -ForegroundColor Red
-                $driftCount++
-            } else {
-                Write-Host "[MATCH] $name @ $tag ($($srcMap.Count) payload files SHA256 verified)" -ForegroundColor Green
-            }
-            continue
-        }
+        $archive = Join-Path $scratch "$name.zip"
+        & git -c core.autocrlf=false -C $srcDir archive --format=zip --output=$archive $commit -- @payloadItems
+        if ($LASTEXITCODE -ne 0) { throw "Could not export pinned payload for $name." }
+        $payload = Join-Path $scratch "payload-$name"
+        Expand-Archive -LiteralPath $archive -DestinationPath $payload
+        Update-SuitePayload -Payload $payload -Name $name
 
-        if (Test-Path -LiteralPath $dstDir) {
-            Remove-Item -LiteralPath $dstDir -Recurse -Force
+        $comparePath = $dstDir
+        if (-not $Check) {
+            $comparePath = Join-Path $staged $name
+            Copy-SkillPayload -Source $payload -Destination $comparePath
         }
-        $null = New-Item -ItemType Directory -Path $dstDir -Force
-
-        Copy-Item -LiteralPath (Join-Path $srcDir 'SKILL.md') -Destination (Join-Path $dstDir 'SKILL.md') -Force
-        foreach ($sub in @('scripts', 'references')) {
-            $subSrc = Join-Path $srcDir $sub
-            if (Test-Path -LiteralPath $subSrc) {
-                $subDst = Join-Path $dstDir $sub
-                $null = New-Item -ItemType Directory -Path $subDst -Force
-                $null = & robocopy $subSrc $subDst /E /XD __pycache__ /XF *.pyc *.pyo /NFL /NDL /NJH /NJS
-                if ($LASTEXITCODE -gt 7) { throw "robocopy failed for $name/$sub (exit=$LASTEXITCODE)" }
-            }
+        $diffs = @(Compare-SkillPayload -Expected $payload -Actual $comparePath)
+        if ($diffs.Count -gt 0) {
+            Write-Host "[DRIFT] $name ($($diffs.Count) file(s)): $($diffs -join ', ')" -ForegroundColor Red
+            $driftCount++
+        } else {
+            $count = (Get-TreeHashMap $payload).Count
+            Write-Host "[MATCH] $name @ $tag ($count adapted payload files SHA256 verified)" -ForegroundColor Green
         }
-
-        $syncedCount = (Get-TreeHashMap $dstDir).Count
-        Write-Host "[SYNCED] $name @ $tag -> skills/$name ($syncedCount files)" -ForegroundColor Green
     }
+    if ($driftCount -gt 0) { throw "Sync verification failed for $driftCount specialist(s)." }
 
-    if ($Check -and $driftCount -gt 0) {
-        Write-Error "Sync drift detected in $driftCount specialist(s). Run scripts/sync-skills.ps1 to update."
-        exit 1
+    if (-not $Check) {
+        if ((Split-Path -Parent (Resolve-Path -LiteralPath $skillsDir).Path) -ne $repoRoot -or
+            (Split-Path -Parent (Resolve-Path -LiteralPath $staged).Path) -ne $scratch) {
+            throw 'Unexpected skill replacement paths.'
+        }
+        [IO.Directory]::Move($skillsDir, $backup)
+        try {
+            [IO.Directory]::Move($staged, $skillsDir)
+        } catch {
+            [IO.Directory]::Move($backup, $skillsDir)
+            throw
+        }
+        $resolvedBackup = (Resolve-Path -LiteralPath $backup).Path
+        if ($resolvedBackup -eq $backup -and (Split-Path -Parent $resolvedBackup) -eq $repoRoot) {
+            Remove-Item -LiteralPath $resolvedBackup -Recurse -Force
+        }
     }
 } finally {
-    if ($tmpCloneRoot -and (Test-Path -LiteralPath $tmpCloneRoot)) {
-        Remove-Item -LiteralPath $tmpCloneRoot -Recurse -Force -ErrorAction SilentlyContinue
+    if ($lock) { $lock.Dispose() }
+    if (Test-Path -LiteralPath $scratch) {
+        $resolved = (Resolve-Path -LiteralPath $scratch).Path
+        if ($resolved -eq $scratch -and (Split-Path -Parent $resolved) -eq $tempParent) {
+            Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue
+        }
     }
 }
+exit 0

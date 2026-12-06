@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+﻿#requires -Version 7.0
 <#
 .SYNOPSIS
     Automated local & CI verification gate for the win-dev-ops multi-runtime plugin suite.
@@ -6,6 +6,8 @@
     context budget, all 6 SKILL.md frontmatters, PowerShell 5.1 AST syntax, privacy
     hygiene, and live read-only 5-pillar workstation-triage.ps1 execution.
 #>
+param([switch]$RequireImageOcr, [ValidateRange(0, 5)][int]$MinMeasuredPillars = 4)
+
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
@@ -88,10 +90,10 @@ foreach ($sk in $expectedSkills) {
     }
 }
 
-# 5. PowerShell 5.1 AST syntax check on suite & triage scripts
+# 5. PowerShell AST syntax check on suite and bundled skill scripts
 $psFiles = @(
     Get-ChildItem -Path (Join-Path $repoRoot 'scripts') -Filter '*.ps1' -File
-    Get-ChildItem -Path (Join-Path $repoRoot 'skills\win-dev-triage\scripts') -Filter '*.ps1' -File
+    Get-ChildItem -Path (Join-Path $repoRoot 'skills') -Filter '*.ps1' -Recurse -File
 )
 foreach ($f in $psFiles) {
     $tokens = $null; $errs = $null
@@ -103,38 +105,75 @@ foreach ($f in $psFiles) {
     }
 }
 
-# 6. Privacy hygiene scan across suite-owned files
-$scanFiles = @(Get-ChildItem -Path $repoRoot -Recurse -File | Where-Object {
-    $_.FullName -notmatch '\\\.git\\|\\dist\\|\\__pycache__\\|\\skills\\windows-' -and
-    $_.Name -ne 'verify-plugin.ps1' -and
-    $_.Extension -notin @('.gif', '.png', '.jpg', '.svg', '.skill')
-})
-$bannedRegex = 'C:\\Users\\yuwen|D:\\programe|CSUST_PASSWORD|DASHSCOPE_API_KEY|MSTP2026_HZ_PASS|钰玟|MECHREVO|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}'
-$leaks = @()
-foreach ($sf in $scanFiles) {
-    $txt = [System.IO.File]::ReadAllText($sf.FullName, [System.Text.Encoding]::UTF8)
-    if ($txt -match $bannedRegex) {
-        $leaks += "$($sf.FullName.Replace($repoRoot + '\', '')) matched '$($Matches[0])'"
-    }
-}
-if ($leaks.Count -gt 0) {
-    Fail ("Privacy leak detected: " + ($leaks -join '; '))
-} else {
-    Pass "No private path / username / secret across $($scanFiles.Count) suite files"
+# 6. Scan the installable package and report finding locations without values.
+$privacyArgs = @((Join-Path $repoRoot 'tests/verify-release-privacy.py'), $repoRoot)
+if ($RequireImageOcr) { $privacyArgs += '--require-image-ocr' }
+& python @privacyArgs
+if ($LASTEXITCODE -ne 0) { Fail 'Installable package privacy scan' }
+else { Pass 'Installable package content scan' }
+
+try {
+    & (Join-Path $repoRoot 'tests/verify-network-log-privacy.ps1')
+    Pass 'Network log credential redaction'
+} catch {
+    Fail "Network log redaction regression: $($_.Exception.Message)"
 }
 
-# 7. Live read-only workstation-triage.ps1 smoke test
+# 7. Simulated restricted shell regression test
+try {
+    & (Join-Path $repoRoot 'tests/verify-limited-access.ps1')
+    Pass 'Limited-access triage and performance regression checks'
+} catch {
+    Fail "Limited-access regression: $($_.Exception.Message)"
+}
+
+# 8. Fault injection for recoverable execution.
+try {
+    & (Join-Path $repoRoot 'tests/verify-execution-recovery.ps1')
+    Pass 'Execution failure and rollback regression checks'
+} catch {
+    Fail "Execution recovery regression: $($_.Exception.Message)"
+}
+
+# 8b. Structured audit -> plan generation -> Dry-Run loop and parameter guards.
+try {
+    & (Join-Path $repoRoot 'tests/verify-plan-from-audit.ps1')
+    Pass 'Audit-to-plan generation, Dry-Run and parameter-safety checks'
+} catch {
+    Fail "Audit-to-plan regression: $($_.Exception.Message)"
+}
+
+# 9. Live read-only workstation-triage.ps1 smoke test
 $tmpJson = Join-Path $env:TEMP ("win_dev_ops_triage_verify_{0}.json" -f $PID)
 try {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'skills\win-dev-triage\scripts\workstation-triage.ps1') -OutJson $tmpJson -Quiet
+    & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repoRoot 'skills\win-dev-triage\scripts\workstation-triage.ps1') -OutJson $tmpJson -Quiet
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tmpJson)) {
         Fail "workstation-triage.ps1 failed (exit=$LASTEXITCODE)"
     } else {
         $tj = ([System.IO.File]::ReadAllText($tmpJson, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
-        if ($tj.schema_version -ne 1 -or @($tj.pillars).Count -ne 5 -or $tj.read_only -ne $true) {
-            Fail "Invalid triage JSON output schema"
+        $allowedStatus = @('RED', 'YELLOW', 'GREEN', 'UNKNOWN', 'SKIPPED')
+        $allowedCoverage = @('measured', 'partial', 'unavailable', 'skipped')
+        $pillars = @($tj.pillars)
+        $badPillar = @($pillars | Where-Object {
+            $allowedStatus -notcontains $_.status -or $allowedCoverage -notcontains $_.coverage -or
+            ($_.status -eq 'UNKNOWN' -and $_.coverage -eq 'measured')
+        })
+        $measured = @($pillars | Where-Object { $_.coverage -eq 'measured' }).Count
+        if ($tj.schema_version -ne 2) {
+            Fail "Triage JSON schema_version is $($tj.schema_version), expected 2"
+        } elseif ($pillars.Count -ne 5 -or $tj.read_only -ne $true) {
+            Fail 'Invalid triage JSON output schema'
+        } elseif ($badPillar.Count -gt 0) {
+            Fail "Triage pillar status/coverage inconsistent: $(@($badPillar | ForEach-Object { $_.pillar }) -join ', ')"
+        } elseif ($null -eq $tj.coverage_summary -or $tj.coverage_summary.total -ne 5 -or
+            ($tj.coverage_summary.measured + $tj.coverage_summary.partial + $tj.coverage_summary.unavailable + $tj.coverage_summary.skipped) -ne 5) {
+            Fail 'Triage coverage_summary is missing or inconsistent'
+        } elseif ($measured -lt $MinMeasuredPillars) {
+            Fail "Triage measured only $measured/5 pillars (minimum $MinMeasuredPillars); available checks must not be silently skipped"
+        } elseif ($null -eq $tj.budget_seconds -or $tj.elapsed_seconds -gt ($tj.budget_seconds + 30)) {
+            Fail "Triage elapsed $($tj.elapsed_seconds)s exceeded budget $($tj.budget_seconds)s + 30s slack"
         } else {
-            Pass "workstation-triage.ps1 live read-only 5-pillar scorecard OK ($($tj.elapsed_seconds)s)"
+            Pass "workstation-triage.ps1 live read-only 5-pillar scorecard OK ($($tj.elapsed_seconds)s, coverage $measured/5 measured)"
         }
     }
 } finally {

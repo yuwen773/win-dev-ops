@@ -15,6 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 . (Join-Path $PSScriptRoot 'env-common.ps1')
+. (Join-Path $PSScriptRoot 'plan-journal.ps1')
 
 $plan = Read-JsonFile -Path $PlanPath
 $planName = if ($plan.plan_name) { ($plan.plan_name -replace '[^A-Za-z0-9_-]', '_') } else { 'env_plan' }
@@ -112,7 +113,7 @@ if (-not $Execute) {
 
 # --- 4. Authorized Execution Setup ---
 $runsBase = Get-EnvRunsRoot -OverrideRoot $RunsRoot
-$runId = "{0}_{1}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'), $planName
+$runId = "{0}_{1}_{2}" -f (Get-Date -Format 'yyyyMMdd_HHmmss'), $planName, [guid]::NewGuid().ToString('N').Substring(0, 8)
 $runDir = Join-Path $runsBase $runId
 $backupDir = Join-Path $runDir 'backup'
 $null = New-Item -ItemType Directory -Path $backupDir -Force
@@ -125,7 +126,23 @@ $userUndoSteps = New-Object System.Collections.Generic.List[string]
 $adminApplySteps = New-Object System.Collections.Generic.List[string]
 $adminUndoSteps = New-Object System.Collections.Generic.List[string]
 
-$commonPath = Join-Path $PSScriptRoot 'env-common.ps1'
+$commonPath = Join-Path $runDir 'env-common.ps1'
+$journalPath = Join-Path $runDir 'plan-journal.ps1'
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'env-common.ps1') -Destination $commonPath
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'plan-journal.ps1') -Destination $journalPath
+$undoPs1Path = Join-Path $runDir 'undo.ps1'
+$backupJsonPath = Join-Path $backupDir 'targeted_backup.json'
+$undoHeader = @('#requires -Version 7.0', '$ErrorActionPreference = "Stop"', ('. "' + $commonPath + '"'))
+function Save-EnvBackup {
+    Write-AtomicPlanText -Path $backupJsonPath -Text (@{
+        run_id = $runId; plan = $planName; updated = (Get-Date).ToString('o'); records = $backupRecords.ToArray()
+    } | ConvertTo-Json -Depth 6)
+}
+function Protect-EnvStep {
+    Save-PlanUndo -Path $undoPs1Path -Header $undoHeader -Steps $userUndoSteps.ToArray() -Footer @('[void](Publish-EnvironmentChange)')
+    Save-EnvBackup
+    Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status 'PREPARED'
+}
 
 Write-Output "============================================================"
 Write-Output " Windows Env Ops - AUTHORIZED EXECUTION"
@@ -135,35 +152,41 @@ Write-Output "============================================================"
 
 # --- 5. Execute User-Plane Actions Immediately ---
 $userPathChanged = $false
+$userStep = 0
 foreach ($act in $userActions) {
+    $userStep++
+    $previousUndoCount = $userUndoSteps.Count
     $t = [string]$act.type
     $overrideReg = if ($act.registry_root) { [string]$act.registry_root } else { $null }
 
-    switch ($t) {
+    try {
+        switch ($t) {
         'set_env_var' {
             $name = [string]$act.name
             $val = [string]$act.value
             $kind = if ($act.kind) { [string]$act.kind } else { 'String' }
             $prev = Get-RegistryEnvEntry -Scope 'User' -Name $name -OverrideRegistryRoot $overrideReg
             $backupRecords.Add([ordered]@{ plane = 'User'; type = $t; name = $name; prev_exists = $prev.Exists; prev_raw = $(if (Test-IsSecretEnvName $name) { '<REDACTED>' } else { $prev.RawValue }); prev_kind = $prev.Kind })
-            Set-RegistryEnvEntry -Scope 'User' -Name $name -Value $val -Kind $kind -OverrideRegistryRoot $overrideReg
             $regArg = if ($overrideReg) { " -OverrideRegistryRoot '$(Escape-PsSingleQuote $overrideReg)'" } else { '' }
             if ($prev.Exists) {
                 $userUndoSteps.Add("Set-RegistryEnvEntry -Scope 'User' -Name '$(Escape-PsSingleQuote $prev.Name)' -Value '$(Escape-PsSingleQuote $prev.RawValue)' -Kind '$($prev.Kind)'$regArg")
             } else {
                 $userUndoSteps.Add("[void](Remove-RegistryEnvEntry -Scope 'User' -Name '$(Escape-PsSingleQuote $name)'$regArg)")
             }
+            Protect-EnvStep
+            Set-RegistryEnvEntry -Scope 'User' -Name $name -Value $val -Kind $kind -OverrideRegistryRoot $overrideReg
             $userPathChanged = $true
-            Write-Output "[USER OK] Set User env '$name' = '$val'"
+            Write-Output "[USER OK] Set User env '$name'"
         }
         'remove_env_var' {
             $name = [string]$act.name
             $prev = Get-RegistryEnvEntry -Scope 'User' -Name $name -OverrideRegistryRoot $overrideReg
             if ($prev.Exists) {
                 $backupRecords.Add([ordered]@{ plane = 'User'; type = $t; name = $name; prev_exists = $true; prev_raw = $(if (Test-IsSecretEnvName $name) { '<REDACTED>' } else { $prev.RawValue }); prev_kind = $prev.Kind })
-                [void](Remove-RegistryEnvEntry -Scope 'User' -Name $name -OverrideRegistryRoot $overrideReg)
                 $regArg = if ($overrideReg) { " -OverrideRegistryRoot '$(Escape-PsSingleQuote $overrideReg)'" } else { '' }
                 $userUndoSteps.Add("Set-RegistryEnvEntry -Scope 'User' -Name '$(Escape-PsSingleQuote $prev.Name)' -Value '$(Escape-PsSingleQuote $prev.RawValue)' -Kind '$($prev.Kind)'$regArg")
+                Protect-EnvStep
+                [void](Remove-RegistryEnvEntry -Scope 'User' -Name $name -OverrideRegistryRoot $overrideReg)
                 $userPathChanged = $true
                 Write-Output "[USER OK] Removed User env '$name'"
             } else {
@@ -180,9 +203,10 @@ foreach ($act in $userActions) {
             if ($kept.Count -lt $items.Count) {
                 $backupRecords.Add([ordered]@{ plane = 'User'; type = $t; removed = $targetEntry; prev_raw_path = $rawStr; prev_kind = $prev.Kind })
                 $newPath = $kept -join ';'
-                Set-RegistryEnvEntry -Scope 'User' -Name 'Path' -Value $newPath -Kind 'ExpandString' -OverrideRegistryRoot $overrideReg
                 $regArg = if ($overrideReg) { " -OverrideRegistryRoot '$(Escape-PsSingleQuote $overrideReg)'" } else { '' }
                 $userUndoSteps.Add("Set-RegistryEnvEntry -Scope 'User' -Name 'Path' -Value '$(Escape-PsSingleQuote $rawStr)' -Kind '$(if ($prev.Kind) { $prev.Kind } else { 'ExpandString' })'$regArg")
+                Protect-EnvStep
+                Set-RegistryEnvEntry -Scope 'User' -Name 'Path' -Value $newPath -Kind 'ExpandString' -OverrideRegistryRoot $overrideReg
                 $userPathChanged = $true
                 Write-Output "[USER OK] Removed '$targetEntry' from User PATH (preserved REG_EXPAND_SZ)"
             } else {
@@ -199,13 +223,14 @@ foreach ($act in $userActions) {
             $filtered = @($items | Where-Object { (Normalize-PathEntry $_) -ne $newNorm })
             $updated = if ($pos -ieq 'prepend') { @($newEntry) + $filtered } else { $filtered + @($newEntry) }
             $backupRecords.Add([ordered]@{ plane = 'User'; type = $t; added = $newEntry; position = $pos; prev_raw_path = $rawStr; prev_kind = $prev.Kind })
-            Set-RegistryEnvEntry -Scope 'User' -Name 'Path' -Value ($updated -join ';') -Kind 'ExpandString' -OverrideRegistryRoot $overrideReg
             $regArg = if ($overrideReg) { " -OverrideRegistryRoot '$(Escape-PsSingleQuote $overrideReg)'" } else { '' }
             if ($prev.Exists) {
                 $userUndoSteps.Add("Set-RegistryEnvEntry -Scope 'User' -Name 'Path' -Value '$(Escape-PsSingleQuote $rawStr)' -Kind '$($prev.Kind)'$regArg")
             } else {
                 $userUndoSteps.Add("[void](Remove-RegistryEnvEntry -Scope 'User' -Name 'Path'$regArg)")
             }
+            Protect-EnvStep
+            Set-RegistryEnvEntry -Scope 'User' -Name 'Path' -Value ($updated -join ';') -Kind 'ExpandString' -OverrideRegistryRoot $overrideReg
             $userPathChanged = $true
             Write-Output "[USER OK] Added '$newEntry' to User PATH ($pos)"
         }
@@ -216,17 +241,19 @@ foreach ($act in $userActions) {
             $gitExe = (Get-Command git.exe -ErrorAction Stop).Source
             $scopeArgs = if ($gFile) { @('--file', $gFile) } else { @('--global') }
             $prevRes = Invoke-NativeCapture -FilePath $gitExe -Arguments (@('config') + $scopeArgs + @('--get', $gKey))
+            if ($prevRes.ExitCode -notin @(0, 1)) { throw "Could not back up Git config for $gKey" }
             $hadPrev = ($prevRes.ExitCode -eq 0)
             $prevVal = if ($hadPrev) { $prevRes.StdOut } else { $null }
             $backupRecords.Add([ordered]@{ plane = 'User'; type = $t; key = $gKey; prev_exists = $hadPrev; prev_value = $prevVal; git_config_file = $gFile })
-            $setRes = Invoke-NativeCapture -FilePath $gitExe -Arguments (@('config') + $scopeArgs + @($gKey, $gVal))
-            if ($setRes.ExitCode -ne 0) { throw "git config failed for $gKey : $($setRes.StdErr)" }
             $scopeCli = if ($gFile) { "--file '$(Escape-PsSingleQuote $gFile)'" } else { '--global' }
             if ($hadPrev) {
-                $userUndoSteps.Add("& git config $scopeCli '$(Escape-PsSingleQuote $gKey)' '$(Escape-PsSingleQuote $prevVal)'")
+                $userUndoSteps.Add("& git config $scopeCli '$(Escape-PsSingleQuote $gKey)' '$(Escape-PsSingleQuote $prevVal)'; if (`$LASTEXITCODE -ne 0) { throw 'Git config restore failed' }")
             } else {
-                $userUndoSteps.Add("& git config $scopeCli --unset '$(Escape-PsSingleQuote $gKey)'")
+                $userUndoSteps.Add("& git config $scopeCli --unset '$(Escape-PsSingleQuote $gKey)'; if (`$LASTEXITCODE -notin @(0, 5)) { throw 'Git config removal failed' }")
             }
+            Protect-EnvStep
+            $setRes = Invoke-NativeCapture -FilePath $gitExe -Arguments (@('config') + $scopeArgs + @($gKey, $gVal))
+            if ($setRes.ExitCode -ne 0) { throw "git config failed for $gKey : $($setRes.StdErr)" }
             Write-Output "[USER OK] Set Git config '$gKey' = '$gVal'"
         }
         'disable_windowsapps_python_stub' {
@@ -242,11 +269,21 @@ foreach ($act in $userActions) {
                 throw "SAFETY REFUSAL: '$aliasPath' is NOT an AppInstallerPythonRedirector Store stub (Classification=$($info.Classification), Target=$($info.TargetExe))."
             }
             $backupRecords.Add([ordered]@{ plane = 'User'; type = $t; alias_path = $aliasPath; reparse_target = $info.TargetExe; package_family = $info.PackageFamily })
-            # Remove the Store redirector reparse point (keep package-private copy intact)
-            [System.IO.File]::Delete($aliasPath)
-            $userUndoSteps.Add("Write-Host 'To re-enable Store stub $aliasName, open Settings -> App execution aliases (ms-settings:appsfeatures-app) and toggle App Installer ($aliasName) ON.' -ForegroundColor Yellow")
+            $quarantine = Join-Path $waDir ('.win-dev-ops-alias-' + [guid]::NewGuid().ToString('N'))
+            $from = Escape-PsSingleQuote $quarantine
+            $to = Escape-PsSingleQuote $aliasPath
+            $userUndoSteps.Add("if (Test-Path -LiteralPath '$from') { [IO.File]::Move('$from', '$to') }")
+            Protect-EnvStep
+            [IO.File]::Move($aliasPath, $quarantine)
             Write-Output "[USER OK] Disabled WindowsApps Store stub '$aliasName' (verified target: $($info.TargetExe))"
         }
+        }
+        $stepStatus = if ($userUndoSteps.Count -gt $previousUndoCount) { 'APPLIED' } else { 'SKIPPED' }
+        Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status $stepStatus
+    } catch {
+        Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status 'FAILED'
+        if ($userPathChanged) { [void](Publish-EnvironmentChange) }
+        throw
     }
 }
 
@@ -254,20 +291,7 @@ if ($userPathChanged) {
     [void](Publish-EnvironmentChange)
 }
 
-# Write User LIFO undo.ps1
-$userUndoLines = New-Object System.Collections.Generic.List[string]
-$userUndoLines.Add('#requires -Version 5.1')
-$userUndoLines.Add('$ErrorActionPreference = "Stop"')
-$userUndoLines.Add('. "' + $commonPath + '"')
-$userUndoLines.Add('Write-Output "=== Rolling back User-Plane Env Ops (LIFO) ==="')
-for ($i = $userUndoSteps.Count - 1; $i -ge 0; $i--) {
-    $userUndoLines.Add($userUndoSteps[$i])
-}
-$userUndoLines.Add('[void](Publish-EnvironmentChange)')
-$userUndoLines.Add('Write-Output "=== USER UNDO COMPLETE ==="')
-$undoPs1Path = Join-Path $runDir 'undo.ps1'
-Write-Utf8Bom -Path $undoPs1Path -Text ($userUndoLines -join "`r`n")
-
+if (-not (Test-Path -LiteralPath $undoPs1Path)) { Save-PlanUndo -Path $undoPs1Path -Header $undoHeader -Steps @() }
 # --- 6. Build Single UAC Admin Apply + LIFO Admin Undo Scripts ---
 $adminCmdPath = $null
 $adminUndoCmdPath = $null
@@ -280,7 +304,12 @@ if ($adminActions.Count -gt 0) {
     $mPathWorkItems = @($mPathOrigRaw -split ';' | Where-Object { $_ -ne '' })
     $mPathMutated = $false
 
+    $null = New-Item -ItemType Directory -Path (Join-Path $runDir 'admin-steps')
+    $adminStep = 0
     foreach ($act in $adminActions) {
+        $adminStep++
+        $applyStart = $adminApplySteps.Count
+        $undoStart = $adminUndoSteps.Count
         $t = [string]$act.type
         switch ($t) {
             'set_long_paths' {
@@ -359,13 +388,21 @@ if ($adminActions.Count -gt 0) {
                 }
             }
         }
+        Register-GeneratedPlanStep -Apply $adminApplySteps -Undo $adminUndoSteps -ApplyStart $applyStart -UndoStart $undoStart -Index $adminStep -Type $t
     }
 
     if ($mPathMutated) {
+        $applyStart = $adminApplySteps.Count
+        $undoStart = $adminUndoSteps.Count
         $newMachinePath = $mPathWorkItems -join ';'
         $adminApplySteps.Add("Set-RegistryEnvEntry -Scope 'Machine' -Name 'Path' -Value '$(Escape-PsSingleQuote $newMachinePath)' -Kind 'ExpandString'")
         $adminApplySteps.Add("Write-Output '[ADMIN OK] Updated Machine PATH (saved as REG_EXPAND_SZ)'")
-        $adminUndoSteps.Add("Set-RegistryEnvEntry -Scope 'Machine' -Name 'Path' -Value '$(Escape-PsSingleQuote $mPathOrigRaw)' -Kind '$mPathOrigKind'")
+        if ($mPathEntry.Exists) {
+            $adminUndoSteps.Add("Set-RegistryEnvEntry -Scope 'Machine' -Name 'Path' -Value '$(Escape-PsSingleQuote $mPathOrigRaw)' -Kind '$mPathOrigKind'")
+        } else {
+            $adminUndoSteps.Add("[void](Remove-RegistryEnvEntry -Scope 'Machine' -Name 'Path')")
+        }
+        Register-GeneratedPlanStep -Apply $adminApplySteps -Undo $adminUndoSteps -ApplyStart $applyStart -UndoStart $undoStart -Index ($adminStep + 1) -Type 'machine_path'
     }
 
     $applyAdminPs1 = Join-Path $runDir 'apply_admin.ps1'
@@ -375,6 +412,7 @@ if ($adminActions.Count -gt 0) {
         '$ErrorActionPreference = "Stop"',
         '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
         ('. "' + $commonPath + '"'),
+        ('. "' + $journalPath + '"'),
         ('Start-Transcript -Path "' + $applyLog + '" -Force | Out-Null'),
         'try {',
         '    if (-not (Test-IsAdministrator)) { throw "Must run as Administrator." }',
@@ -397,12 +435,7 @@ if ($adminActions.Count -gt 0) {
         'if (-not (Test-IsAdministrator)) { throw "Must run as Administrator." }',
         'Write-Output "=== Rolling back Admin-Plane Env Ops (LIFO) ==="'
     )
-    for ($i = $adminUndoSteps.Count - 1; $i -ge 0; $i--) {
-        $undoAdminBody += $adminUndoSteps[$i]
-    }
-    $undoAdminBody += '[void](Publish-EnvironmentChange)'
-    $undoAdminBody += 'Write-Output "=== ADMIN UNDO COMPLETE ==="'
-    Write-Utf8Bom -Path $undoAdminPs1 -Text ($undoAdminBody -join "`r`n")
+    Save-PlanUndo -Path $undoAdminPs1 -Header $undoAdminBody -Steps $adminUndoSteps.ToArray() -Footer @('[void](Publish-EnvironmentChange)')
 
     $launcherScript = Join-Path $PSScriptRoot 'new-admin-launcher.ps1'
     $adminCmdPath = Join-Path $runDir 'run_admin_env.cmd'
@@ -411,14 +444,7 @@ if ($adminActions.Count -gt 0) {
     & $launcherScript -TargetScript $undoAdminPs1 -OutputCmdPath $adminUndoCmdPath -WindowTitle "Windows Env Ops - Undo ($planName)" | Out-Null
 }
 
-# Save targeted backup manifest (never copies untouched secrets!)
-$backupJsonPath = Join-Path $backupDir 'targeted_backup.json'
-Write-Utf8NoBom -Path $backupJsonPath -Text (@{
-    run_id   = $runId
-    plan     = $planName
-    created  = (Get-Date).ToString('o')
-    records  = $backupRecords.ToArray()
-} | ConvertTo-Json -Depth 6)
+Save-EnvBackup
 
 Write-Output ""
 Write-Output "Backup manifest : $backupJsonPath"

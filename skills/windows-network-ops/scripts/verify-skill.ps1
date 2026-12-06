@@ -99,7 +99,7 @@ if ($leaks.Count -eq 0) {
 }
 
 # 4. Zero-arg Dry-Run Gate (proves dynamic physical NIC discovery works with zero adapter args)
-$tweakOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "apply-net-tweaks.ps1") -ClearProxyEnv -SetDns "223.5.5.5,119.29.29.29" -TuneEthernet -Prefer5GHz 2>&1)
+$tweakOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "apply-net-tweaks.ps1") -ClearProxyEnv -SetDns "223.5.5.5,119.29.29.29" -TuneEthernet -Prefer5GHz 2>&1)
 if ($LASTEXITCODE -eq 0 -and ($tweakOut -join "`n") -match "Auto-NIC Ethernet='.+'") {
     Pass "apply-net-tweaks.ps1 zero-arg Dry-Run OK (auto-discovered physical NICs)"
 } else {
@@ -107,19 +107,19 @@ if ($LASTEXITCODE -eq 0 -and ($tweakOut -join "`n") -match "Auto-NIC Ethernet='.
 }
 
 foreach ($act in @("List", "Status", "Auto")) {
-    $pOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action $act 2>&1)
+    $pOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action $act 2>&1)
     if ($LASTEXITCODE -eq 0) { Pass "net-profile.ps1 -Action $act zero-arg OK" }
     else { Fail "net-profile.ps1 -Action $act failed (exit=$LASTEXITCODE): $($pOut -join ' ')" }
 }
 
-$swOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action Switch -Name campus 2>&1)
+$swOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action Switch -Name campus 2>&1)
 if ($LASTEXITCODE -eq 0 -and ($swOut -join "`n") -match "DRY-RUN") {
     Pass "net-profile.ps1 -Action Switch -Name campus zero-arg Dry-Run OK"
 } else {
     # A missing profile is an environment gap, not a broken script: seed the
     # fixture from the machine's own current state and retry once.
-    $null = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action Save -Name campus 2>&1)
-    $swOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action Switch -Name campus 2>&1)
+    $null = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action Save -Name campus 2>&1)
+    $swOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-profile.ps1") -Action Switch -Name campus 2>&1)
     if ($LASTEXITCODE -eq 0 -and ($swOut -join "`n") -match "DRY-RUN") {
         Pass "net-profile.ps1 -Action Switch -Name campus Dry-Run OK (profile fixture seeded)"
     } else {
@@ -130,7 +130,7 @@ if ($LASTEXITCODE -eq 0 -and ($swOut -join "`n") -match "DRY-RUN") {
 # 5. Optional Live Read-Only Audit Timing & Circuit Breaker Gate
 if ($RunLiveAudit) {
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $aOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-audit.ps1") -PingCount 2 -SkipSpeedtest -SkipWifiScan 2>&1)
+    $aOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir "net-audit.ps1") -PingCount 2 -SkipSpeedtest -SkipWifiScan 2>&1)
     $sw.Stop()
     $sec = [math]::Round($sw.Elapsed.TotalSeconds, 1)
     $txt = $aOut -join "`n"

@@ -1,0 +1,987 @@
+diff --git a/SKILL.md b/SKILL.md
+index 08719f2..f404ae6 100644
+--- a/SKILL.md
++++ b/SKILL.md
+@@ -74,7 +74,7 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
+    attribution, kernel Pool Tag decoding, Power Overlay GUIDs, S0ix rules, and privilege boundaries.
+ 2. Run [perf-audit.ps1](./scripts/perf-audit.ps1) and capture the **Before** JSON baseline:
+    ```powershell
+-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\perf-audit.ps1" -OutJson "<TEMP>\perf_before.json"
++   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\perf-audit.ps1" -OutJson "<TEMP>\perf_before.json"
+    ```
+    Collects 100% read-only without requiring Admin:
+    - **Host & Privilege**: `IsAdmin`, OS build, `System`/`UI` locales, CPU/GPUs, AC/DC status, uptime.
+@@ -89,17 +89,27 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
+      enabled non-Microsoft Scheduled Tasks, `Kernel-Power` ID 507 S0ix exits (7d), and
+      provider-scoped `Kernel-Processor-Power` ID 37 throttle events (7d).
+    - **Security Center AV**: `root/SecurityCenter2` active AV check before touching Defender cmdlets.
++   - **Restricted shells**: If CIM access is denied, use the available native memory and power
++     readings. Report `unavailable_probes` and treat null metrics as unobserved.
+ 3. Present ranked P0/P1/P2 findings and **STOP** — use `AskUserQuestion` to let the user select
+    remediation items (always verifying remote-control / unattended-agent needs before proposing
+    network wake disarm or sleep timeout changes).
+ 
+ ### Stage 2: Build Reversible Plan & Dry-Run Preview
++0. Generate a draft plan from the audit's machine-readable `structured_findings`. Only
++   `remediation_class: automatic` findings become actions; `manual` findings are listed under
++   `skipped_findings` and their review-only candidates stay in the audit JSON:
++   ```powershell
++   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\plan-from-audit.ps1" -AuditPath "<TEMP>\perf_before.json" -OutPlan "<PLAN_JSON>"
++   ```
++   Review and trim the draft before proceeding. Never convert manual service/task candidates
++   into actions without an explicit user selection.
+ 1. Construct a structured JSON plan per [plan-schema.md](./references/plan-schema.md) targeting
+    only user-selected items. Optionally include `admin_deep_audit` to collect `powercfg /sleepstudy`,
+    `/requests`, `/waketimers`, and thermal zones inside the same single UAC prompt.
+ 2. Run default **Dry-Run** preview (zero mutations):
+    ```powershell
+-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-perf-plan.ps1" -PlanPath "<PLAN_JSON>"
++   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-perf-plan.ps1" -PlanPath "<PLAN_JSON>"
+    ```
+ 3. Present the exact Dry-Run action list, side effects, and rollback coverage via `AskUserQuestion`
+    for explicit imperative execution approval.
+@@ -107,7 +117,7 @@ Resolve `<SKILL_DIR>` to the directory containing this `SKILL.md`.
+ ### Stage 3: Split-Privilege Authorized Execution & Single UAC Launcher
+ After explicit approval, run with both authorization switches:
+ ```powershell
+-powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-perf-plan.ps1" -PlanPath "<PLAN_JSON>" -Execute -ConfirmedByUser
++pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-perf-plan.ps1" -PlanPath "<PLAN_JSON>" -Execute -ConfirmedByUser
+ ```
+ - User-mode actions execute immediately and generate `<runDir>\undo.ps1`.
+ - Elevated actions package into `<runDir>\run_admin_perf.cmd` (plus `<runDir>\run_undo_admin.cmd`).
+@@ -117,8 +127,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-
+ ### Stage 4: 12-Metric Before/After Quantified Verification
+ 1. Capture the **After** JSON snapshot and generate the quantified delta table:
+    ```powershell
+-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\perf-audit.ps1" -OutJson "<TEMP>\perf_after.json"
+-   powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\compare-perf.ps1" -BeforeJson "<TEMP>\perf_before.json" -AfterJson "<TEMP>\perf_after.json"
++   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\perf-audit.ps1" -OutJson "<TEMP>\perf_after.json"
++   pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\compare-perf.ps1" -BeforeJson "<TEMP>\perf_before.json" -AfterJson "<TEMP>\perf_after.json"
+    ```
+ 2. If `admin_deep_audit` ran, inspect `<runDir>\deep_audit\power_requests.txt`, `wake_timers.txt`,
+    `thermals.txt`, and `sleepstudy.xml` to surface hidden `SYSTEM` sleep blockers or battery drain.
+diff --git a/references/plan-schema.md b/references/plan-schema.md
+index 2a5a180..d1856f5 100644
+--- a/references/plan-schema.md
++++ b/references/plan-schema.md
+@@ -12,6 +12,36 @@ Every remediation run is driven by a declarative JSON plan validated before Dry-
+ }
+ ```
+ 
++## Generated Drafts (`plan-from-audit.ps1`)
++
++`perf-audit.ps1 -OutJson` writes a machine-readable `structured_findings[]` array next to the
++legacy human-readable `findings[]` strings. Each entry follows this shape:
++
++```json
++{
++  "code": "P0_AC_POWER_OVERLAY_EFFICIENCY",
++  "severity": "P0",
++  "title": "AC power is pinned to Best Power Efficiency",
++  "remediation_class": "automatic",
++  "evidence": { "ac_overlay_guid": "961cc777-..." },
++  "suggested_actions": [ { "type": "set_power_overlay", "power_source": "AC", "target_overlay": "best_performance" } ],
++  "candidates": [],
++  "rationale": "Switch via powrprof.dll; undo_admin.ps1 restores the prior overlay."
++}
++```
++
++- `remediation_class: automatic` — safe, reversible actions that may be drafted.
++- `remediation_class: manual` — requires human judgement; only `candidates` are provided
++  (service/task/process options) and they are never auto-applied.
++- `remediation_class: informational` — no action.
++
++`plan-from-audit.ps1 -AuditPath <audit.json> -OutPlan <plan.json>` converts automatic findings
++into an `invoke-perf-plan.ps1` draft. The draft adds `source_audit`, `generated_by`,
++`generated_at`, and `skipped_findings[]`. Generation is read-only with respect to the system;
++the draft MUST still go through the default Dry-Run and explicit user approval. If no automatic
++actions exist, the script exits `3` and writes nothing.
++
++
+ ## Supported Action Types
+ 
+ ### User-Mode Plane (Executed First, Reverted by `undo.ps1`)
+diff --git a/scripts/invoke-perf-plan.ps1 b/scripts/invoke-perf-plan.ps1
+index 1558024..9b5fd1f 100644
+--- a/scripts/invoke-perf-plan.ps1
++++ b/scripts/invoke-perf-plan.ps1
+@@ -1,4 +1,4 @@
+-#requires -Version 5.1
++#requires -Version 7.0
+ <#
+ .SYNOPSIS
+     Dry-Run-first, authorization-gated, split-privilege Windows 10/11 performance
+@@ -22,6 +22,7 @@ param(
+ $ErrorActionPreference = 'Stop'
+ [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+ . (Join-Path $PSScriptRoot 'perf-common.ps1')
++. (Join-Path $PSScriptRoot 'plan-journal.ps1')
+ 
+ $plan = Read-JsonFile -Path $PlanPath
+ if (-not $plan.actions -or @($plan.actions).Count -eq 0) {
+@@ -127,7 +128,7 @@ if (-not $Execute) {
+ # ------------------------------------------------------------------
+ $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
+ $root = Get-PerfRunsRoot -OverrideRoot $RunsRoot
+-$runDir = Join-Path $root ("{0}_{1}" -f $ts, $planName)
++$runDir = Join-Path $root ("{0}_{1}_{2}" -f $ts, $planName, [guid]::NewGuid().ToString('N').Substring(0, 8))
+ $backupDir = Join-Path $runDir 'backup'
+ $null = New-Item -ItemType Directory -Path $backupDir -Force
+ 
+@@ -137,10 +138,21 @@ $userUndoSteps = New-Object System.Collections.Generic.List[string]
+ $adminApplyLines = New-Object System.Collections.Generic.List[string]
+ $adminUndoSteps = New-Object System.Collections.Generic.List[string]
+ $logLines = New-Object System.Collections.Generic.List[string]
++$commonPath = Join-Path $runDir 'perf-common.ps1'
++$journalPath = Join-Path $runDir 'plan-journal.ps1'
++Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'perf-common.ps1') -Destination $commonPath
++Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'plan-journal.ps1') -Destination $journalPath
++$undoUserPath = Join-Path $runDir 'undo.ps1'
++$undoUserHeader = @('#requires -Version 7.0', '$ErrorActionPreference = "Stop"')
++function Protect-PerfStep {
++    Save-PlanUndo -Path $undoUserPath -Header $undoUserHeader -Steps $userUndoSteps.ToArray()
++    Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status 'PREPARED'
++}
+ 
+ function Add-RunLog([string]$Msg) {
+     $line = "[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $Msg
+     $logLines.Add($line)
++    Write-AtomicPlanText -Path (Join-Path $runDir 'run.log') -Text ($logLines -join [Environment]::NewLine)
+     Write-Output $line
+ }
+ 
+@@ -149,53 +161,55 @@ Add-RunLog "Run directory: $runDir"
+ # ------------------------------------------------------------------
+ # 5. Execute User-Mode Actions Immediately
+ # ------------------------------------------------------------------
++$userStep = 0
+ foreach ($act in $userActions) {
++    $userStep++
+     $t = [string]$act.type
+-    if ($t -eq 'disable_startup_hkcu') {
+-        $regPath = if ($act.registry_root) { [string]$act.registry_root } else { 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run' }
+-        $name = [string]$act.entry_name
+-        if (-not (Test-Path -LiteralPath $regPath)) {
+-            $null = New-Item -Path $regPath -Force
+-        }
+-        $existingProp = Get-ItemProperty -LiteralPath $regPath -Name $name -ErrorAction SilentlyContinue
+-        if ($existingProp -and $null -ne $existingProp.$name) {
+-            $oldBytes = [byte[]]$existingProp.$name
+-            $oldB64 = [Convert]::ToBase64String($oldBytes)
+-            $userUndoSteps.Add("Set-ItemProperty -LiteralPath '$regPath' -Name '$name' -Type Binary -Value ([Convert]::FromBase64String('$oldB64')); Write-Output 'RESTORED StartupApproved: $name'")
+-        } else {
+-            $userUndoSteps.Add("Remove-ItemProperty -LiteralPath '$regPath' -Name '$name' -ErrorAction SilentlyContinue; Write-Output 'REMOVED StartupApproved override: $name'")
+-        }
+-        $disabledBytes = [byte[]]@(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+-        Set-ItemProperty -LiteralPath $regPath -Name $name -Type Binary -Value $disabledBytes
+-        Add-RunLog "USER OK: Disabled HKCU StartupApproved entry '$name' at $regPath"
+-    }
+-    elseif ($t -eq 'set_wslconfig') {
+-        $cfgPath = if ($act.wslconfig_path) { [string]$act.wslconfig_path } else { Join-Path $env:USERPROFILE '.wslconfig' }
+-        $bakFile = Join-Path $backupDir 'wslconfig.bak'
+-        if (Test-Path -LiteralPath $cfgPath) {
+-            Copy-Item -LiteralPath $cfgPath -Destination $bakFile -Force
+-            $userUndoSteps.Add("Copy-Item -LiteralPath '$bakFile' -Destination '$cfgPath' -Force; Write-Output 'RESTORED .wslconfig'")
++    try {
++        if ($t -eq 'disable_startup_hkcu') {
++            $regPath = if ($act.registry_root) { [string]$act.registry_root } else {
++                'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
++            }
++            $name = [string]$act.entry_name
++            $regLiteral = $regPath.Replace("'", "''")
++            $nameLiteral = $name.Replace("'", "''")
++            $exists = Test-Path -LiteralPath $regPath
++            $existingProp = if ($exists) { Get-ItemProperty -LiteralPath $regPath -Name $name -ErrorAction SilentlyContinue }
++            if ($existingProp -and $null -ne $existingProp.$name) {
++                $oldB64 = [Convert]::ToBase64String([byte[]]$existingProp.$name)
++                $userUndoSteps.Add("Set-ItemProperty -LiteralPath '$regLiteral' -Name '$nameLiteral' -Type Binary -Value ([Convert]::FromBase64String('$oldB64'))")
++            } else {
++                $userUndoSteps.Add("if (Get-ItemProperty -LiteralPath '$regLiteral' -Name '$nameLiteral' -ErrorAction SilentlyContinue) { Remove-ItemProperty -LiteralPath '$regLiteral' -Name '$nameLiteral' }")
++            }
++            Protect-PerfStep
++            if (-not $exists) { $null = New-Item -Path $regPath -Force }
++            $disabledBytes = [byte[]]@(3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
++            Set-ItemProperty -LiteralPath $regPath -Name $name -Type Binary -Value $disabledBytes
++            Add-RunLog "USER OK: Disabled StartupApproved entry '$name'"
+         } else {
+-            $userUndoSteps.Add("Remove-Item -LiteralPath '$cfgPath' -Force -ErrorAction SilentlyContinue; Write-Output 'REMOVED created .wslconfig'")
++            $cfgPath = if ($act.wslconfig_path) { [string]$act.wslconfig_path } else { Join-Path $env:USERPROFILE '.wslconfig' }
++            $cfgLiteral = $cfgPath.Replace("'", "''")
++            $bakFile = Join-Path $backupDir "wslconfig-$userStep.bak"
++            $bakLiteral = $bakFile.Replace("'", "''")
++            if (Test-Path -LiteralPath $cfgPath) {
++                Copy-Item -LiteralPath $cfgPath -Destination $bakFile
++                $userUndoSteps.Add("Copy-Item -LiteralPath '$bakLiteral' -Destination '$cfgLiteral' -Force")
++            } else {
++                $userUndoSteps.Add("if (Test-Path -LiteralPath '$cfgLiteral' -PathType Leaf) { Remove-Item -LiteralPath '$cfgLiteral' -Force }")
++            }
++            Protect-PerfStep
++            Write-AtomicPlanText -Path $cfgPath -Text ([string]$act.content)
++            Add-RunLog "USER OK: Wrote .wslconfig at $cfgPath"
+         }
+-        $content = [string]$act.content
+-        [System.IO.File]::WriteAllText($cfgPath, $content, (New-Object System.Text.UTF8Encoding($false)))
+-        Add-RunLog "USER OK: Wrote .wslconfig at $cfgPath"
++        Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status 'APPLIED'
++    } catch {
++        Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status 'FAILED'
++        throw
+     }
+ }
+-
+-# Write LIFO user undo.ps1
+-$userUndoOut = New-Object System.Collections.Generic.List[string]
+-$userUndoOut.Add('#requires -Version 5.1')
+-$userUndoOut.Add('$ErrorActionPreference = "Continue"')
+-$userUndoOut.Add('Write-Output "=== Windows Perf Ops: User-Mode LIFO Undo ==="')
+-for ($i = $userUndoSteps.Count - 1; $i -ge 0; $i--) {
+-    $userUndoOut.Add($userUndoSteps[$i])
++if (-not (Test-Path -LiteralPath $undoUserPath)) {
++    Save-PlanUndo -Path $undoUserPath -Header $undoUserHeader -Steps @()
+ }
+-$userUndoOut.Add('Write-Output "User-Mode Undo Complete."')
+-$undoUserPath = Join-Path $runDir 'undo.ps1'
+-Write-Utf8Bom -Path $undoUserPath -Text ($userUndoOut -join "`r`n")
+-Add-RunLog "Generated user undo script: $undoUserPath"
+ 
+ # ------------------------------------------------------------------
+ # 6. Build Single Elevated Admin Script + Pre-Generated LIFO undo_admin.ps1
+@@ -207,11 +221,13 @@ $undoAdminPath = Join-Path $runDir 'undo_admin.ps1'
+ $undoAdminCmdPath = Join-Path $runDir 'run_undo_admin.cmd'
+ 
+ if ($adminActions.Count -gt 0) {
+-    $commonPath = Join-Path $PSScriptRoot 'perf-common.ps1'
+-    $adminApplyLines.Add('#requires -Version 5.1')
+-    $adminApplyLines.Add('$ErrorActionPreference = "Continue"')
++    $null = New-Item -ItemType Directory -Path (Join-Path $runDir 'admin-steps')
++    $adminApplyLines.Add('#requires -Version 7.0')
++    $adminApplyLines.Add('$ErrorActionPreference = "Stop"')
++    $adminApplyLines.Add('$PSNativeCommandUseErrorActionPreference = $true')
+     $adminApplyLines.Add('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8')
+     $adminApplyLines.Add(". '$commonPath'")
++    $adminApplyLines.Add(". '$journalPath'")
+     $adminApplyLines.Add("Start-Transcript -Path '$adminLogPath' -Force | Out-Null")
+     $adminApplyLines.Add('if (-not (Test-IsAdministrator)) { Write-Host "ERROR: Must run as Administrator." -ForegroundColor Red; Stop-Transcript | Out-Null; exit 1 }')
+ 
+@@ -227,7 +243,11 @@ if ($adminActions.Count -gt 0) {
+         }
+     }
+ 
++    $adminStep = 0
+     foreach ($act in $adminActions) {
++        $adminStep++
++        $applyStart = $adminApplyLines.Count
++        $undoStart = $adminUndoSteps.Count
+         $t = [string]$act.type
+         if ($t -eq 'set_power_overlay') {
+             $targetGuid = Resolve-OverlayGuid ([string]$act.target_overlay)
+@@ -239,9 +259,10 @@ if ($adminActions.Count -gt 0) {
+ 
+             $adminApplyLines.Add("Initialize-WinPerfNativeTypes")
+             $adminApplyLines.Add("`$g = [Guid]::Parse('$targetGuid'); `$rc = [WinPerfOpsNative]::PowerSetActiveOverlayScheme([ref]`$g)")
+-            $adminApplyLines.Add("Write-Output ('ADMIN OK: Power Overlay $scope -> $targetGuid (API rc=' + `$rc + ')')")
++            $adminApplyLines.Add("if (`$rc -ne 0) { throw 'Power overlay API failed' }")
++            $adminApplyLines.Add("Write-Output 'ADMIN OK: Power Overlay $scope -> $targetGuid'")
+ 
+-            $adminUndoSteps.Add("Initialize-WinPerfNativeTypes; `$g = [Guid]::Parse('$priorVal'); `$rc = [WinPerfOpsNative]::PowerSetActiveOverlayScheme([ref]`$g); Write-Output ('RESTORED Power Overlay $scope -> $priorVal (API rc=' + `$rc + ')')")
++            $adminUndoSteps.Add("Initialize-WinPerfNativeTypes; `$g = [Guid]::Parse('$priorVal'); `$rc = [WinPerfOpsNative]::PowerSetActiveOverlayScheme([ref]`$g); if (`$rc -ne 0) { throw 'Power overlay restore failed' }")
+         }
+         elseif ($t -eq 'set_power_idle_timeout') {
+             $scope = if ($act.power_source) { ([string]$act.power_source).ToUpperInvariant() } else { 'AC' }
+@@ -250,6 +271,7 @@ if ($adminActions.Count -gt 0) {
+             $sec = [int]$act.seconds
+             $prior = Get-PowerIdleSeconds -SubgroupAlias $sub -SettingAlias $set
+             $priorSec = if ($scope -eq 'DC') { $prior.DcSeconds } else { $prior.AcSeconds }
++            if ($null -eq $priorSec) { throw "Could not read the previous $sub/$set timeout." }
+             $pcCmd = if ($scope -eq 'DC') { '/setdcvalueindex' } else { '/setacvalueindex' }
+ 
+             $adminApplyLines.Add("powercfg $pcCmd SCHEME_CURRENT $sub $set $sec")
+@@ -261,7 +283,11 @@ if ($adminActions.Count -gt 0) {
+             }
+         }
+         elseif ($t -eq 'disable_wake_device') {
+-            $dev = ([string]$act.device_name).Replace("'", "''")
++            $device = [string]$act.device_name
++            $wakeDevices = @(powercfg /devicequery wake_armed)
++            if ($LASTEXITCODE -ne 0) { throw 'Could not back up wake-armed devices.' }
++            if ($wakeDevices.Trim() -notcontains $device) { continue }
++            $dev = $device.Replace("'", "''")
+             $adminApplyLines.Add("powercfg /devicedisablewake '$dev'")
+             $adminApplyLines.Add("Write-Output 'ADMIN OK: Disabled wake_armed for $dev'")
+             $adminUndoSteps.Add("powercfg /deviceenablewake '$dev'; Write-Output 'RESTORED wake_armed for $dev'")
+@@ -271,8 +297,7 @@ if ($adminActions.Count -gt 0) {
+             $stopNow = if ($null -eq $act.stop_now) { $true } else { [bool]$act.stop_now }
+             $svcObj = Get-CimInstance Win32_Service -Filter ("Name='" + ([string]$act.service_name).Replace("'", "''") + "'") -ErrorAction SilentlyContinue
+             if (-not $svcObj) {
+-                Add-RunLog "WARN: Service '$svcName' not found; skipping."
+-                continue
++                throw "Could not back up service '$svcName'."
+             }
+             $priorState = [string]$svcObj.State
+             $priorMode = [string]$svcObj.StartMode
+@@ -286,13 +311,13 @@ if ($adminActions.Count -gt 0) {
+ 
+             $adminApplyLines.Add("& sc.exe config `"$svcName`" start= demand | Out-Null")
+             if ($stopNow) {
+-                $adminApplyLines.Add("Stop-Service -Name '$svcName' -Force -ErrorAction SilentlyContinue")
++                $adminApplyLines.Add("Stop-Service -Name '$svcName' -Force")
+             }
+             $adminApplyLines.Add("Write-Output 'ADMIN OK: Service $svcName -> Manual (was $priorMode/$priorState)'")
+ 
+             $undoSvc = "& sc.exe config `"$svcName`" start= $scPrior | Out-Null"
+             if ($priorState -eq 'Running') {
+-                $undoSvc += "; Start-Service -Name '$svcName' -ErrorAction SilentlyContinue"
++                $undoSvc += "; Start-Service -Name '$svcName'"
+             }
+             $undoSvc += "; Write-Output 'RESTORED Service $svcName -> $scPrior ($priorState)'"
+             $adminUndoSteps.Add($undoSvc)
+@@ -302,14 +327,13 @@ if ($adminActions.Count -gt 0) {
+             $tn = ([string]$act.task_name).Replace("'", "''")
+             $taskObj = Get-ScheduledTask -TaskPath ([string]$act.task_path) -TaskName ([string]$act.task_name) -ErrorAction SilentlyContinue
+             if (-not $taskObj) {
+-                Add-RunLog "WARN: ScheduledTask '$tp$tn' not found; skipping."
+-                continue
++                throw "Could not back up scheduled task '$tp$tn'."
+             }
+             $wasEnabled = ($taskObj.State -ne 'Disabled')
+-            $adminApplyLines.Add("Disable-ScheduledTask -TaskPath '$tp' -TaskName '$tn' -ErrorAction SilentlyContinue | Out-Null")
++            $adminApplyLines.Add("Disable-ScheduledTask -TaskPath '$tp' -TaskName '$tn' | Out-Null")
+             $adminApplyLines.Add("Write-Output 'ADMIN OK: Disabled ScheduledTask $tp$tn'")
+             if ($wasEnabled) {
+-                $adminUndoSteps.Add("Enable-ScheduledTask -TaskPath '$tp' -TaskName '$tn' -ErrorAction SilentlyContinue | Out-Null; Write-Output 'RESTORED ScheduledTask $tp$tn'")
++                $adminUndoSteps.Add("Enable-ScheduledTask -TaskPath '$tp' -TaskName '$tn' | Out-Null; Write-Output 'RESTORED ScheduledTask $tp$tn'")
+             }
+         }
+         elseif ($t -eq 'admin_deep_audit') {
+@@ -322,6 +346,7 @@ if ($adminActions.Count -gt 0) {
+             $adminApplyLines.Add("try { Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | ForEach-Object { '{0}={1}C' -f `$_.InstanceName, [math]::Round((`$_.CurrentTemperature/10)-273.15,1) } | Out-File -FilePath '$deepDir\thermals.txt' -Encoding UTF8 } catch { 'Thermal WMI unavailable: ' + `$_.Exception.Message | Out-File -FilePath '$deepDir\thermals.txt' -Encoding UTF8 }")
+             $adminApplyLines.Add("Write-Output 'ADMIN OK: Deep read-only audit saved under $deepDir'")
+         }
++        Register-GeneratedPlanStep -Apply $adminApplyLines -Undo $adminUndoSteps -ApplyStart $applyStart -UndoStart $undoStart -Index $adminStep -Type $t
+     }
+ 
+     $adminApplyLines.Add('Write-Output "=== ADMIN APPLY COMPLETE ==="')
+@@ -330,17 +355,14 @@ if ($adminActions.Count -gt 0) {
+ 
+     # Build LIFO undo_admin.ps1
+     $undoAdminOut = New-Object System.Collections.Generic.List[string]
+-    $undoAdminOut.Add('#requires -Version 5.1')
+-    $undoAdminOut.Add('$ErrorActionPreference = "Continue"')
++    $undoAdminOut.Add('#requires -Version 7.0')
++    $undoAdminOut.Add('$ErrorActionPreference = "Stop"')
++    $undoAdminOut.Add('$PSNativeCommandUseErrorActionPreference = $true')
+     $undoAdminOut.Add('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8')
+     $undoAdminOut.Add(". '$commonPath'")
+     $undoAdminOut.Add('if (-not (Test-IsAdministrator)) { Write-Host "ERROR: Must run as Administrator." -ForegroundColor Red; exit 1 }')
+     $undoAdminOut.Add('Write-Output "=== Windows Perf Ops: Admin LIFO Undo ==="')
+-    for ($i = $adminUndoSteps.Count - 1; $i -ge 0; $i--) {
+-        $undoAdminOut.Add($adminUndoSteps[$i])
+-    }
+-    $undoAdminOut.Add('Write-Output "Admin LIFO Undo Complete."')
+-    Write-Utf8Bom -Path $undoAdminPath -Text ($undoAdminOut -join "`r`n")
++    Save-PlanUndo -Path $undoAdminPath -Header $undoAdminOut.ToArray() -Steps $adminUndoSteps.ToArray()
+ 
+     $launcherScript = Join-Path $PSScriptRoot 'new-admin-launcher.ps1'
+     if (Test-IsAdministrator) {
+diff --git a/scripts/new-admin-launcher.ps1 b/scripts/new-admin-launcher.ps1
+index 13d61b0..21e50c0 100644
+--- a/scripts/new-admin-launcher.ps1
++++ b/scripts/new-admin-launcher.ps1
+@@ -12,6 +12,7 @@ param(
+ )
+ 
+ $ErrorActionPreference = 'Stop'
++. (Join-Path $PSScriptRoot 'plan-journal.ps1')
+ . (Join-Path $PSScriptRoot 'perf-common.ps1')
+ 
+ if (-not (Test-Path -LiteralPath $TargetScript)) {
+@@ -33,18 +34,15 @@ $wrapperContent = @(
+     '#requires -Version 5.1',
+     ('. "' + $commonPath + '"'),
+     'Disable-ConsoleQuickEdit',
+-    ('& "' + $TargetScript + '" ' + $argLine).TrimEnd()
++    '$ErrorActionPreference = "Stop"',
++    '$global:LASTEXITCODE = 0',
++    ('& "' + $TargetScript + '" ' + $argLine).TrimEnd(),
++    'exit $LASTEXITCODE'
+ ) -join "`r`n"
+ 
+ Write-Utf8Bom -Path $wrapperPs1 -Text $wrapperContent
+ 
+-$cmdContent = @(
+-    '@echo off',
+-    ("title $WindowTitle"),
+-    ('powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process powershell.exe -Verb RunAs -ArgumentList ''-NoProfile'',''-ExecutionPolicy'',''Bypass'',''-NoExit'',''-File'',''' + $wrapperPs1 + '''"')
+-) -join "`r`n"
+-
+-[System.IO.File]::WriteAllText($OutputCmdPath, $cmdContent, [System.Text.Encoding]::ASCII)
++Write-PlanElevationLauncher -CmdPath $OutputCmdPath -RunnerPath $wrapperPs1 -Title $WindowTitle
+ 
+ Write-Host "Created UAC launcher: $OutputCmdPath" -ForegroundColor Green
+ Write-Host "Wrapper script      : $wrapperPs1" -ForegroundColor Cyan
+diff --git a/scripts/perf-audit.ps1 b/scripts/perf-audit.ps1
+index b22a653..0a892fe 100644
+--- a/scripts/perf-audit.ps1
++++ b/scripts/perf-audit.ps1
+@@ -1,4 +1,4 @@
+-﻿#requires -Version 5.1
++﻿#requires -Version 7.0
+ <#
+ .SYNOPSIS
+     100% read-only 6-phase Windows 10/11 performance, memory, power, S0ix sleep,
+@@ -24,6 +24,16 @@ function Write-Banner([string]$Title) {
+     Write-Output "================================================================"
+ }
+ 
++$unavailableProbes = [System.Collections.Generic.List[string]]::new()
++function Invoke-OptionalProbe([string]$Name, [scriptblock]$Query) {
++    try {
++        $result = @(& $Query)
++        return $result
++    } catch {
++        $unavailableProbes.Add($Name)
++    }
++}
++
+ $ts = Get-Date
+ $isAdmin = Test-IsAdministrator
+ 
+@@ -31,37 +41,41 @@ $isAdmin = Test-IsAdministrator
+ # PHASE 0: Host Hardware, OS, Locale, Privilege & Uptime
+ # ------------------------------------------------------------------
+ Write-Banner "PHASE 0: Host Baseline & Privilege"
+-$os = Get-CimInstance Win32_OperatingSystem
+-$cs = Get-CimInstance Win32_ComputerSystem
+-$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+-$gpus = @(Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue)
+-$batteries = @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue)
+-$uptime = $ts - $os.LastBootUpTime
++$os = Invoke-OptionalProbe 'Win32_OperatingSystem' { Get-CimInstance Win32_OperatingSystem -ErrorAction Stop }
++$cpu = Invoke-OptionalProbe 'Win32_Processor' { Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1 }
++$gpus = @(Invoke-OptionalProbe 'Win32_VideoController' { Get-CimInstance Win32_VideoController -ErrorAction Stop })
++$batteries = @(Invoke-OptionalProbe 'Win32_Battery' { Get-CimInstance Win32_Battery -ErrorAction Stop })
++$uptime = if ($os.LastBootUpTime) { $ts - $os.LastBootUpTime } else { $null }
++$gpuCount = if (-not $unavailableProbes.Contains('Win32_VideoController')) { $gpus.Count } else { $null }
+ $sysLocale = (Get-WinSystemLocale).Name
+ $uiLocale = (Get-UICulture).Name
+ 
+-$acPowerOnline = $false
+-if ($batteries.Count -eq 0) {
+-    $acPowerOnline = $true
+-} elseif ($batteries[0].BatteryStatus -in @(2, 6, 7, 8, 9)) {
+-    $acPowerOnline = $true
++$acPowerOnline = $null
++$formFactor = 'Unavailable'
++if (-not $unavailableProbes.Contains('Win32_Battery')) {
++    $acPowerOnline = $batteries.Count -eq 0 -or $batteries[0].BatteryStatus -in @(2, 6, 7, 8, 9)
++    $formFactor = if ($batteries.Count -gt 0) { 'Laptop/Battery' } else { 'Desktop' }
+ }
+ 
+ Write-Output ("IsAdmin         : {0}" -f $isAdmin)
+-Write-Output ("OS              : {0} (Build {1}, {2})" -f $os.Caption, $os.BuildNumber, $os.OSArchitecture)
++$osInfo = if ($os) { "{0} (Build {1}, {2})" -f $os.Caption, $os.BuildNumber, $os.OSArchitecture } else { 'Unavailable' }
++$cpuInfo = if ($cpu) { "{0} ({1}C/{2}T, Max={3}MHz, Cur={4}MHz)" -f $cpu.Name, $cpu.NumberOfCores, $cpu.NumberOfLogicalProcessors, $cpu.MaxClockSpeed, $cpu.CurrentClockSpeed } else { 'Unavailable' }
++$gpuInfo = if ($null -ne $gpuCount) { "${gpuCount} ($($gpus.Name -join ' | '))" } else { 'Unavailable' }
++$uptimeInfo = if ($null -ne $uptime) { "{0}d {1}h {2}m (Boot: {3})" -f $uptime.Days, $uptime.Hours, $uptime.Minutes, $os.LastBootUpTime.ToString('yyyy-MM-dd HH:mm') } else { 'Unavailable' }
++Write-Output "OS              : $osInfo"
+ Write-Output ("Locale          : System={0} | UI={1}" -f $sysLocale, $uiLocale)
+-Write-Output ("FormFactor      : {0} (ACOnline={1})" -f $(if ($batteries.Count -gt 0) { "Laptop/Battery" } else { "Desktop" }), $acPowerOnline)
+-Write-Output ("CPU             : {0} ({1}C/{2}T, Max={3}MHz, Cur={4}MHz)" -f $cpu.Name.Trim(), $cpu.NumberOfCores, $cpu.NumberOfLogicalProcessors, $cpu.MaxClockSpeed, $cpu.CurrentClockSpeed)
+-Write-Output ("GPUs ({0})        : {1}" -f $gpus.Count, (($gpus | ForEach-Object { $_.Name }) -join ' | '))
+-Write-Output ("Uptime          : {0}d {1}h {2}m (Boot: {3})" -f $uptime.Days, $uptime.Hours, $uptime.Minutes, $os.LastBootUpTime.ToString('yyyy-MM-dd HH:mm'))
++Write-Output ("FormFactor      : {0} (ACOnline={1})" -f $formFactor, ($acPowerOnline ?? 'Unavailable'))
++Write-Output "CPU             : $cpuInfo"
++Write-Output "GPUs            : $gpuInfo"
++Write-Output "Uptime          : $uptimeInfo"
+ 
+ # ------------------------------------------------------------------
+ # PHASE 1: Memory, Ghost RAM & Zero-Admin Kernel Pool Tags
+ # ------------------------------------------------------------------
+ Write-Banner "PHASE 1: Memory, Ghost RAM & Kernel Pool Attribution"
+ $mem = Get-LocaleIndependentMemorySnapshot
+-$wmiMem = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory -ErrorAction SilentlyContinue
+-$pagesPerSec = if ($wmiMem) { [int]$wmiMem.PagesPersec } else { 0 }
++$wmiMem = Invoke-OptionalProbe 'Win32_PerfFormattedData_PerfOS_Memory' { Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory -ErrorAction Stop }
++$pagesPerSec = if ($wmiMem) { [int]$wmiMem.PagesPersec } else { $null }
+ 
+ $procs = @(Get-Process -ErrorAction SilentlyContinue)
+ $sumWS = [math]::Round((($procs | Measure-Object -Property WorkingSet64 -Sum).Sum) / 1GB, 2)
+@@ -69,7 +83,7 @@ $sumPM = [math]::Round((($procs | Measure-Object -Property PrivateMemorySize64 -
+ $ghostWS = [math]::Round($mem.PhysicalInUseGB - $sumWS, 2)
+ $ghostCommit = [math]::Round($mem.CommitTotalGB - $sumPM, 2)
+ 
+-Write-Output ("Physical RAM    : {0} / {1} GB ({2}%) | Avail={3} GB | Pages/s={4}" -f $mem.PhysicalInUseGB, $mem.PhysicalTotalGB, $mem.PhysicalInUsePct, $mem.PhysicalAvailableGB, $pagesPerSec)
++Write-Output ("Physical RAM    : {0} / {1} GB ({2}%) | Avail={3} GB | Pages/s={4}" -f $mem.PhysicalInUseGB, $mem.PhysicalTotalGB, $mem.PhysicalInUsePct, $mem.PhysicalAvailableGB, ($pagesPerSec ?? 'Unavailable'))
+ Write-Output ("Commit Charge   : {0} / {1} GB ({2}%) | Peak={3} GB" -f $mem.CommitTotalGB, $mem.CommitLimitGB, $mem.CommitPct, $mem.CommitPeakGB)
+ Write-Output ("Kernel Memory   : Total={0} GB | NonPaged={1} GB | Paged={2} GB | SysCache={3} GB" -f $mem.KernelTotalGB, $mem.KernelNonPagedGB, $mem.KernelPagedGB, $mem.SystemCacheGB)
+ Write-Output ("Ghost RAM Delta : (OS_InUse - Sum_WS)={0} GB | (Commit - Sum_Private)={1} GB | Handles={2}" -f $ghostWS, $ghostCommit, $mem.HandleCount)
+@@ -78,9 +92,11 @@ $poolTags = @(Get-TopKernelPoolTags -Top $TopPoolTags)
+ if ($poolTags.Count -gt 0) {
+     Write-Output "--- Top Non-Paged Pool Tags (Zero-Admin NtQuerySystemInformation) ---"
+     $poolTags | Format-Table Tag, NonPagedMB, PagedMB, NonPagedNetAllocs -AutoSize | Out-String | Write-Output
++} elseif ($TopPoolTags -gt 0) {
++    $unavailableProbes.Add('KernelPoolTags')
+ }
+ 
+-$pfs = @(Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue)
++$pfs = @(Invoke-OptionalProbe 'Win32_PageFileUsage' { Get-CimInstance Win32_PageFileUsage -ErrorAction Stop })
+ foreach ($pf in $pfs) {
+     Write-Output ("PageFile        : {0} | Alloc={1} MB | Cur={2} MB | Peak={3} MB" -f $pf.Name, $pf.AllocatedBaseSize, $pf.CurrentUsage, $pf.PeakUsage)
+ }
+@@ -127,15 +143,14 @@ Write-Output ("AC Overlay      : {0} ({1})" -f $acOverlayGuid, $acOverlayLabel)
+ Write-Output ("DC Overlay      : {0} ({1})" -f $dcOverlayGuid, $dcOverlayLabel)
+ Write-Output ("Idle Timeouts   : Video AC={0}s / DC={1}s | Sleep AC={2}s / DC={3}s" -f $videoIdle.AcSeconds, $videoIdle.DcSeconds, $standbyIdle.AcSeconds, $standbyIdle.DcSeconds)
+ 
+-$procPerf = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction SilentlyContinue
+-$sysPerf = Get-CimInstance Win32_PerfFormattedData_PerfOS_System -ErrorAction SilentlyContinue
+-$dpcPct = if ($procPerf) { [int]$procPerf.PercentDPCTime } else { 0 }
+-$intPct = if ($procPerf) { [int]$procPerf.PercentInterruptTime } else { 0 }
+-$cpuPct = if ($procPerf) { [int]$procPerf.PercentProcessorTime } else { 0 }
+-$queueLen = if ($sysPerf) { [int]$sysPerf.ProcessorQueueLength } else { 0 }
+-Write-Output ("CPU / DPC       : Total={0}% | DPC={1}% | Interrupt={2}% | QueueLen={3}" -f $cpuPct, $dpcPct, $intPct, $queueLen)
++$procPerf = Invoke-OptionalProbe 'Win32_PerfFormattedData_PerfOS_Processor' { Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction Stop }
++$sysPerf = Invoke-OptionalProbe 'Win32_PerfFormattedData_PerfOS_System' { Get-CimInstance Win32_PerfFormattedData_PerfOS_System -ErrorAction Stop }
++$cpuCounters = if ($procPerf) { "Total={0}% | DPC={1}% | Interrupt={2}%" -f $procPerf.PercentProcessorTime, $procPerf.PercentDPCTime, $procPerf.PercentInterruptTime } else { 'Counters unavailable' }
++Write-Output ("CPU / DPC       : {0} | QueueLen={1}" -f $cpuCounters, ($sysPerf.ProcessorQueueLength ?? 'Unavailable'))
+ 
+-$disks = @(Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '_Total' })
++$disks = @(Invoke-OptionalProbe 'Win32_PerfFormattedData_PerfDisk_PhysicalDisk' {
++    Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -ErrorAction Stop | Where-Object { $_.Name -ne '_Total' }
++})
+ foreach ($d in $disks) {
+     Write-Output ("Disk [{0}]      : Busy={1}% | Queue={2} | Read={3} MB/s | Write={4} MB/s" -f $d.Name, $d.PercentDiskTime, $d.CurrentDiskQueueLength, [math]::Round($d.DiskReadBytesPersec/1MB,2), [math]::Round($d.DiskWriteBytesPersec/1MB,2))
+ }
+@@ -190,13 +205,18 @@ if ($hkcuApp) {
+         }
+     }
+ }
+-$svcs = @(Get-CimInstance Win32_Service -Filter "State='Running'" -ErrorAction SilentlyContinue)
++$svcs = @(Invoke-OptionalProbe 'Win32_Service' { Get-CimInstance Win32_Service -Filter "State='Running'" -ErrorAction Stop })
+ $thirdPartySvcs = @($svcs | Where-Object { $_.PathName -and $_.PathName -notmatch 'svchost\.exe|C:\\WINDOWS\\system32\\|C:\\Windows\\System32\\' })
+-$nonMsTasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object { $_.State -ne 'Disabled' -and $_.TaskPath -notlike '\Microsoft\*' })
++$nonMsTasks = @(Invoke-OptionalProbe 'ScheduledTasks' {
++    Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.State -ne 'Disabled' -and $_.TaskPath -notlike '\Microsoft\*' }
++})
++$serviceCount = if (-not $unavailableProbes.Contains('Win32_Service')) { $svcs.Count } else { $null }
++$thirdPartyServiceCount = if ($null -ne $serviceCount) { $thirdPartySvcs.Count } else { $null }
++$taskCount = if (-not $unavailableProbes.Contains('ScheduledTasks')) { $nonMsTasks.Count } else { $null }
+ 
+ Write-Output ("HKCU Enabled Run: {0} ({1})" -f $enabledStartupNames.Count, ($enabledStartupNames -join ', '))
+-Write-Output ("Running Services: Total={0} | Non-System32={1}" -f $svcs.Count, $thirdPartySvcs.Count)
+-Write-Output ("Non-MS Tasks    : {0} enabled" -f $nonMsTasks.Count)
++Write-Output ("Running Services: Total={0} | Non-System32={1}" -f ($serviceCount ?? 'Unavailable'), ($thirdPartyServiceCount ?? 'Unavailable'))
++Write-Output ("Non-MS Tasks    : {0}" -f $(if ($null -ne $taskCount) { "$taskCount enabled" } else { 'Unavailable' }))
+ 
+ $since7d = $ts.AddDays(-7)
+ $s0Exits7d = 0
+@@ -213,16 +233,16 @@ Write-Output ("Events (7d)     : ModernStandbyExits(507)={0} | CpuThermalThrottl
+ # PHASE 5: Security Center AV & Core Services
+ # ------------------------------------------------------------------
+ Write-Banner "PHASE 5: Active AV & Core OS Services"
+-$avList = @()
+-try {
+-    $avList = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop | ForEach-Object {
++$avList = @(Invoke-OptionalProbe 'SecurityCenter2' {
++    Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction Stop | ForEach-Object {
+         $rtOn = (([int]$_.productState -band 0x1000) -ne 0)
+         "{0} (RT={1})" -f $_.displayName, $rtOn
+-    })
+-} catch {}
++    }
++})
+ $thirdPartyAvRunning = @($thirdPartySvcs | Where-Object { $_.Name -match 'HipsDaemon|avp|SavService|MBAMService|ekrn|Avast|AVG|360' } | ForEach-Object { $_.Name })
++$thirdPartyAvInfo = if ($null -eq $serviceCount) { 'Unavailable' } elseif ($thirdPartyAvRunning.Count -gt 0) { $thirdPartyAvRunning -join '; ' } else { 'None detected' }
+ Write-Output ("SecurityCenter2 : {0}" -f $(if ($avList.Count -gt 0) { $avList -join '; ' } else { 'Unavailable' }))
+-Write-Output ("3rd-Party AV Svc: {0}" -f $(if ($thirdPartyAvRunning.Count -gt 0) { $thirdPartyAvRunning -join ', ' } else { 'None detected' }))
++Write-Output "3rd-Party AV Svc: $thirdPartyAvInfo"
+ 
+ # ------------------------------------------------------------------
+ # PHASE 6: Automated Finding Flags & Structured Snapshot Export
+@@ -237,24 +257,120 @@ if ($thirdPartySvcs.Count -ge 10) { $findings += "P1_HIGH_3P_RUNNING_SERVICES ($
+ if ($nonMsTasks.Count -ge 10) { $findings += "P1_HIGH_NONMS_SCHEDULED_TASKS ($($nonMsTasks.Count))" }
+ if (-not $isAdmin) { $findings += "INFO_NON_ADMIN_DEEP_SLEEPSTUDY_REQUIRES_UAC" }
+ 
++# ------------------------------------------------------------------
++# Structured findings: machine-readable evidence + remediation intent.
++# `suggested_actions` are safe, reversible actions that plan-from-audit.ps1 may
++# convert into a Dry-Run plan. `candidates` are review-only options (services,
++# tasks, process groups) that must never be auto-applied.
++# ------------------------------------------------------------------
++$structuredFindings = New-Object System.Collections.Generic.List[object]
++function Add-PerfFinding {
++    param(
++        [string]$Code,
++        [string]$Severity,
++        [string]$Title,
++        [ValidateSet('automatic', 'manual', 'informational')][string]$RemediationClass,
++        [hashtable]$Evidence,
++        [object[]]$SuggestedActions = @(),
++        [object[]]$Candidates = @(),
++        [string]$Rationale
++    )
++    $structuredFindings.Add([ordered]@{
++        code              = $Code
++        severity          = $Severity
++        title             = $Title
++        remediation_class = $RemediationClass
++        evidence          = $Evidence
++        suggested_actions = @($SuggestedActions)
++        candidates        = @($Candidates)
++        rationale         = $Rationale
++    })
++}
++
++if ($mem.PhysicalInUsePct -ge 85) {
++    Add-PerfFinding -Code 'P0_HIGH_RAM_PRESSURE' -Severity 'P0' -Title 'Physical memory pressure' -RemediationClass 'manual' `
++        -Evidence @{ ram_in_use_pct = $mem.PhysicalInUsePct; ram_available_gb = $mem.PhysicalAvailableGB; threshold_pct = 85 } `
++        -Candidates @($topMemGroups | Select-Object -First 5 | ForEach-Object {
++            [ordered]@{ process_group = $_.Name; private_gb = $_.PrivGB; handle_count = $_.Handles }
++        }) `
++        -Rationale 'Review the top private-memory process groups and close or restart the offenders. Working-set cleaners, DisablePagingExecutive, and page-file disabling are intentionally refused.'
++}
++if ($mem.KernelNonPagedGB -ge 1.2) {
++    Add-PerfFinding -Code 'P0_HIGH_NONPAGED_POOL' -Severity 'P0' -Title 'Kernel Non-Paged Pool pressure' -RemediationClass 'manual' `
++        -Evidence @{ kernel_nonpaged_gb = $mem.KernelNonPagedGB; threshold_gb = 1.2 } `
++        -Candidates @($poolTags | Select-Object -First 5 | ForEach-Object {
++            [ordered]@{ pool_tag = $_.Tag; nonpaged_mb = $_.NonPagedMB; net_allocations = $_.NonPagedNetAllocs }
++        }) `
++        -Rationale 'Attribute the pool growth to a driver or tag and update/remove the owning component; there is no safe blind registry tweak.'
++}
++if ($mem.CommitPeakGB -ge ($mem.CommitLimitGB * 0.95)) {
++    Add-PerfFinding -Code 'P0_COMMIT_PEAK_CEILING' -Severity 'P0' -Title 'Commit charge reached the commit limit' -RemediationClass 'manual' `
++        -Evidence @{ commit_peak_gb = $mem.CommitPeakGB; commit_limit_gb = $mem.CommitLimitGB; commit_total_gb = $mem.CommitTotalGB } `
++        -Rationale 'The system has been paging under commit pressure. Reduce concurrent workloads or add RAM/commit headroom; do not disable the page file.'
++}
++if ($acPowerOnline -and $acOverlayGuid -eq '961cc777-2547-4f9d-8174-7d86181b8a7a') {
++    Add-PerfFinding -Code 'P0_AC_POWER_OVERLAY_EFFICIENCY' -Severity 'P0' -Title 'AC power is pinned to Best Power Efficiency' -RemediationClass 'automatic' `
++        -Evidence @{ ac_overlay_guid = $acOverlayGuid; ac_overlay_label = $acOverlayLabel } `
++        -SuggestedActions @([ordered]@{ type = 'set_power_overlay'; power_source = 'AC'; target_overlay = 'best_performance' }) `
++        -Rationale 'Switch the AC overlay through powrprof.dll PowerSetActiveOverlayScheme. The prior overlay is restored by undo_admin.ps1.'
++}
++$mouseWakeDevices = @($wakeArmed | Where-Object { $_ -match '(?i)mouse' })
++if ($supportsS0 -and $mouseWakeDevices.Count -gt 0) {
++    Add-PerfFinding -Code 'P1_MOUSE_WAKE_ARMED_IN_S0IX' -Severity 'P1' -Title 'A mouse is armed to wake Modern Standby' -RemediationClass 'automatic' `
++        -Evidence @{ wake_armed_devices = $mouseWakeDevices; s0ix_detected = $supportsS0 } `
++        -SuggestedActions @($mouseWakeDevices | ForEach-Object { [ordered]@{ type = 'disable_wake_device'; device_name = $_ } }) `
++        -Rationale 'Disarm only the listed mouse device; keyboard and other wake sources stay untouched. undo_admin.ps1 re-arms it.'
++}
++if ($thirdPartySvcs.Count -ge 10) {
++    $serviceCandidates = @($thirdPartySvcs | Where-Object {
++        $script:ProtectedServices -notcontains $_.Name -and
++        $_.Name -notmatch '(?i)defender|hips|avast|avg|kaspersky|360|mcafee|norton|eset'
++    } | Select-Object -First 10 | ForEach-Object {
++        [ordered]@{ type = 'set_service_manual'; service_name = $_.Name; stop_now = $false; display_name = $_.DisplayName; state = $_.State }
++    })
++    Add-PerfFinding -Code 'P1_HIGH_3P_RUNNING_SERVICES' -Severity 'P1' -Title 'Many third-party services are running' -RemediationClass 'manual' `
++        -Evidence @{ running_services_total = $serviceCount; running_services_non_system32 = $thirdPartyServiceCount; threshold = 10 } `
++        -Candidates $serviceCandidates `
++        -Rationale 'Choose individual updater/helper services after checking dependencies. Candidate actions are review-only and are never auto-included in a plan.'
++}
++if ($nonMsTasks.Count -ge 10) {
++    $taskCandidates = @($nonMsTasks | Select-Object -First 10 | ForEach-Object {
++        [ordered]@{ type = 'disable_scheduled_task'; task_path = $_.TaskPath; task_name = $_.TaskName }
++    })
++    Add-PerfFinding -Code 'P1_HIGH_NONMS_SCHEDULED_TASKS' -Severity 'P1' -Title 'Many non-Microsoft scheduled tasks are enabled' -RemediationClass 'manual' `
++        -Evidence @{ non_ms_tasks_enabled = $taskCount; threshold = 10 } `
++        -Candidates $taskCandidates `
++        -Rationale 'Disable only update/telemetry tasks the user explicitly selects; candidates are review-only.'
++}
++if (-not $isAdmin) {
++    Add-PerfFinding -Code 'INFO_NON_ADMIN_DEEP_SLEEPSTUDY_REQUIRES_UAC' -Severity 'INFO' -Title 'Deep sleep study requires one UAC prompt' -RemediationClass 'automatic' `
++        -Evidence @{ is_admin = $isAdmin } `
++        -SuggestedActions @([ordered]@{ type = 'admin_deep_audit' }) `
++        -Rationale 'Collect read-only sleepstudy, power requests, wake timers, and thermals inside the single elevated launcher.'
++}
++
+ Write-Banner "FINDING FLAGS"
++if ($unavailableProbes.Count -gt 0) {
++    Write-Output ("Partial audit. Unavailable probes: {0}" -f ($unavailableProbes -join ', '))
++}
+ if ($findings.Count -eq 0) {
+-    Write-Output "No P0/P1 anomalies detected."
++    Write-Output "No P0/P1 anomalies detected in available readings."
+ } else {
+     foreach ($f in $findings) { Write-Output ("  - " + $f) }
+ }
+ 
+ $snapshot = [PSCustomObject]@{
+     schema_version = 1
++    tool           = 'windows-perf-ops'
+     captured_at    = $ts.ToString('o')
+     is_admin       = $isAdmin
+     host           = [PSCustomObject]@{
+         os_build        = $os.BuildNumber
+         system_locale   = $sysLocale
+         ui_locale       = $uiLocale
+-        uptime_hours    = [math]::Round($uptime.TotalHours, 2)
++        uptime_hours    = if ($null -ne $uptime) { [math]::Round($uptime.TotalHours, 2) } else { $null }
+         ac_online       = $acPowerOnline
+-        gpu_count       = $gpus.Count
++        gpu_count       = $gpuCount
+     }
+     metrics        = [PSCustomObject]@{
+         ram_total_gb            = $mem.PhysicalTotalGB
+@@ -276,10 +392,10 @@ $snapshot = [PSCustomObject]@{
+         ac_video_idle_sec       = $videoIdle.AcSeconds
+         wake_armed_count        = $wakeArmed.Count
+         wake_armed_devices      = $wakeArmed
+-        running_services_total  = $svcs.Count
+-        running_services_3p     = $thirdPartySvcs.Count
++        running_services_total  = $serviceCount
++        running_services_3p     = $thirdPartyServiceCount
+         hkcu_startup_enabled    = $enabledStartupNames.Count
+-        non_ms_tasks_enabled    = $nonMsTasks.Count
++        non_ms_tasks_enabled    = $taskCount
+         s0ix_exits_7d           = $s0Exits7d
+         cpu_throttle_events_7d  = $throttle7d
+         battery_health_pct      = $batteryHealthPct
+@@ -288,10 +404,12 @@ $snapshot = [PSCustomObject]@{
+     top_pool_tags  = $poolTags
+     top_mem_groups = $topMemGroups
+     findings       = $findings
++    structured_findings = $structuredFindings.ToArray()
++    unavailable_probes = $unavailableProbes.ToArray()
+ }
+ 
+ if ($OutJson) {
+-    Write-Utf8Bom -Path $OutJson -Text ($snapshot | ConvertTo-Json -Depth 6)
++    Write-Utf8NoBom -Path $OutJson -Text ($snapshot | ConvertTo-Json -Depth 6)
+     Write-Output ""
+     Write-Output "Snapshot written: $OutJson"
+ }
+diff --git a/scripts/perf-common.ps1 b/scripts/perf-common.ps1
+index 35aedce..8d58ff7 100644
+--- a/scripts/perf-common.ps1
++++ b/scripts/perf-common.ps1
+@@ -60,6 +60,19 @@ function Write-Utf8Bom {
+     [System.IO.File]::WriteAllText($Path, $Text, $enc)
+ }
+ 
++function Write-Utf8NoBom {
++    param(
++        [Parameter(Mandatory = $true)][string]$Path,
++        [Parameter(Mandatory = $true)][string]$Text
++    )
++    $parent = Split-Path -Path $Path -Parent
++    if ($parent -and -not (Test-Path -LiteralPath $parent)) {
++        New-Item -ItemType Directory -Path $parent -Force | Out-Null
++    }
++    $enc = New-Object System.Text.UTF8Encoding($false)
++    [System.IO.File]::WriteAllText($Path, $Text, $enc)
++}
++
+ function Read-JsonFile {
+     param([Parameter(Mandatory = $true)][string]$Path)
+     if (-not (Test-Path -LiteralPath $Path)) {
+@@ -318,11 +331,42 @@ function Test-ActionIsSafe {
+     if ($script:BlockedSnakeOilTypes -contains $t.ToLowerInvariant()) {
+         throw "SAFETY GUARD: Refused snake-oil / high-risk action type '$t'. windows-perf-ops never applies cargo-cult registry boosters or working-set cleaners."
+     }
+-    if ($t -eq 'set_service_manual') {
+-        $svcName = [string]$Action.service_name
+-        foreach ($prot in $script:ProtectedServices) {
+-            if ($svcName -ieq $prot) {
+-                throw "SAFETY GUARD: Refused to alter protected OS/security service '$svcName'."
++    switch ($t.ToLowerInvariant()) {
++        'set_service_manual' {
++            $svcName = [string]$Action.service_name
++            foreach ($prot in $script:ProtectedServices) {
++                if ($svcName -ieq $prot) {
++                    throw "SAFETY GUARD: Refused to alter protected OS/security service '$svcName'."
++                }
++            }
++            if ($svcName -notmatch '^[A-Za-z0-9_.\- ]{1,256}$') {
++                throw "SAFETY GUARD: Invalid service_name '$svcName'."
++            }
++        }
++        'disable_scheduled_task' {
++            if ([string]$Action.task_path -notmatch '^\\[^"]*$' -or [string]$Action.task_name -notmatch '^[^\\/:*?"<>|\r\n]{1,256}$') {
++                throw "SAFETY GUARD: Invalid scheduled task path/name."
++            }
++        }
++        'set_power_idle_timeout' {
++            $seconds = $Action.seconds
++            if ($null -eq $seconds -or [int]$seconds -lt 0 -or [int]$seconds -gt 86400) {
++                throw "SAFETY GUARD: Power idle timeout seconds must be between 0 and 86400."
++            }
++            if ([string]$Action.subgroup -notmatch '^SUB_[A-Z0-9_]+$' -or [string]$Action.setting -notmatch '^[A-Z0-9_]+$') {
++                throw "SAFETY GUARD: Invalid power subgroup/setting alias."
++            }
++        }
++        'disable_wake_device' {
++            $device = [string]$Action.device_name
++            if ([string]::IsNullOrWhiteSpace($device) -or $device.Length -gt 512 -or $device -match '[\r\n]') {
++                throw "SAFETY GUARD: Invalid wake device name."
++            }
++        }
++        'set_wslconfig' {
++            $content = [string]$Action.content
++            if ($content.Length -gt 65536 -or $content -match "`0") {
++                throw "SAFETY GUARD: .wslconfig content is too large or contains NUL bytes."
+             }
+         }
+     }
+diff --git a/scripts/plan-from-audit.ps1 b/scripts/plan-from-audit.ps1
+new file mode 100644
+index 0000000..0fd13df
+--- /dev/null
++++ b/scripts/plan-from-audit.ps1
+@@ -0,0 +1,112 @@
++#requires -Version 7.0
++<#
++.SYNOPSIS
++    Converts a perf-audit.ps1 structured snapshot into a draft invoke-perf-plan JSON plan.
++    Strictly read-only with respect to the system: it writes one plan file and nothing else.
++.DESCRIPTION
++    Only findings whose remediation_class is 'automatic' become actions. Manual findings
++    keep their review-only candidates in the audit snapshot and are listed as skipped.
++    Every generated action still passes the invoke-perf-plan.ps1 safety validator and must
++    be previewed with the default Dry-Run before any -Execute run.
++#>
++param(
++    [Parameter(Mandatory = $true)][string]$AuditPath,
++    [Parameter(Mandatory = $true)][string]$OutPlan,
++    [string[]]$Include = @(),
++    [switch]$Quiet
++)
++
++$ErrorActionPreference = 'Stop'
++[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
++. (Join-Path $PSScriptRoot 'perf-common.ps1')
++
++if (-not (Test-Path -LiteralPath $AuditPath)) {
++    throw "Audit JSON not found: $AuditPath"
++}
++$audit = Read-JsonFile -Path $AuditPath
++$findings = @($audit.structured_findings)
++if ($findings.Count -eq 0) {
++    throw "Audit JSON has no structured_findings. Re-run perf-audit.ps1 with the current version."
++}
++
++$supportedTypes = @(
++    'disable_startup_hkcu',
++    'set_wslconfig',
++    'set_power_overlay',
++    'set_power_idle_timeout',
++    'disable_wake_device',
++    'set_service_manual',
++    'disable_scheduled_task',
++    'admin_deep_audit'
++)
++
++$actions = New-Object System.Collections.Generic.List[object]
++$skipped = New-Object System.Collections.Generic.List[object]
++$seen = New-Object System.Collections.Generic.HashSet[string]
++
++foreach ($finding in $findings) {
++    $code = [string]$finding.code
++    if ($Include.Count -gt 0 -and $Include -notcontains $code) { continue }
++    if ([string]$finding.remediation_class -ne 'automatic') {
++        $skipped.Add([ordered]@{
++            code     = $code
++            severity = [string]$finding.severity
++            reason   = "requires manual review ($([string]$finding.remediation_class))"
++        })
++        continue
++    }
++    foreach ($candidate in @($finding.suggested_actions)) {
++        if ($null -eq $candidate -or -not $candidate.type) { continue }
++        $actionType = [string]$candidate.type
++        if ($supportedTypes -notcontains $actionType) {
++            $skipped.Add([ordered]@{ code = $code; severity = [string]$finding.severity; reason = "unsupported action type '$actionType'" })
++            continue
++        }
++        Test-ActionIsSafe -Action $candidate
++        $key = ($candidate | ConvertTo-Json -Compress -Depth 5)
++        if (-not $seen.Add($key)) { continue }
++        $actions.Add($candidate)
++    }
++}
++
++if ($actions.Count -eq 0) {
++    Write-Output "No automatic remediation actions were derived from $AuditPath."
++    foreach ($s in $skipped) { Write-Output ("  SKIP [{0}] {1}: {2}" -f $s.severity, $s.code, $s.reason) }
++    Write-Output "Manual findings stay in the audit JSON; choose candidates explicitly and build a plan by hand."
++    exit 3
++}
++
++$plan = [ordered]@{
++    plan_name          = 'perf_from_audit'
++    description        = "Draft plan generated from perf audit captured at $($audit.captured_at)"
++    source_audit       = [ordered]@{
++        path           = [System.IO.Path]::GetFullPath($AuditPath)
++        captured_at    = $audit.captured_at
++        schema_version = $audit.schema_version
++    }
++    generated_by       = 'windows-perf-ops/plan-from-audit.ps1'
++    generated_at       = (Get-Date).ToString('o')
++    actions            = $actions.ToArray()
++    skipped_findings   = $skipped.ToArray()
++}
++
++Write-Utf8NoBom -Path $OutPlan -Text ($plan | ConvertTo-Json -Depth 8)
++
++if (-not $Quiet) {
++    Write-Output "================================================================"
++    Write-Output "  Perf Plan Draft (read-only generation, 0 system changes)"
++    Write-Output "  Source: $AuditPath"
++    Write-Output "  Output: $OutPlan"
++    Write-Output "================================================================"
++    $index = 0
++    foreach ($action in $actions) {
++        $index++
++        Write-Output ("  [{0:D2}] {1}" -f $index, ($action | ConvertTo-Json -Compress -Depth 5))
++    }
++    foreach ($s in $skipped) {
++        Write-Output ("  SKIP [{0}] {1}: {2}" -f $s.severity, $s.code, $s.reason)
++    }
++    Write-Output "----------------------------------------------------------------"
++    Write-Output " Next: preview with invoke-perf-plan.ps1 -PlanPath <plan> (default Dry-Run)."
++    Write-Output " Execute only after explicit approval: -Execute -ConfirmedByUser"
++}
+diff --git a/scripts/verify-skill.ps1 b/scripts/verify-skill.ps1
+index 58b7325..8459190 100644
+--- a/scripts/verify-skill.ps1
++++ b/scripts/verify-skill.ps1
+@@ -46,12 +46,12 @@ foreach ($f in $psFiles) {
+ $scanFiles = @(Get-ChildItem -Path $skillDir -Recurse -File | Where-Object {
+     $_.FullName -notmatch '\\\.git\\|\\dist\\|\\__pycache__\\' -and $_.Name -ne 'verify-skill.ps1'
+ })
+-$bannedRegex = 'C:\\Users\\yuwen|D:\\programe|MECHREVO|AutoNetGuard|WpsUpdateTask_yuwen|ghp_[A-Za-z0-9]{20,}'
++$bannedRegex = ([regex]::Escape($env:USERPROFILE) + '|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}')
+ $leaks = @()
+ foreach ($sf in $scanFiles) {
+     $txt = [System.IO.File]::ReadAllText($sf.FullName, [System.Text.Encoding]::UTF8)
+     if ($txt -match $bannedRegex) {
+-        $leaks += "$($sf.FullName.Replace($skillDir + '\', '')) matched '$($Matches[0])'"
++        $leaks += "$($sf.FullName.Replace($skillDir + '\', '')) matched a blocked pattern"
+     }
+ }
+ if ($leaks.Count -gt 0) {
+@@ -68,7 +68,7 @@ $sandboxReg = "HKCU:\Software\WindowsPerfOpsVerifySandbox_$PID"
+ try {
+     $snapA = Join-Path $tmpRoot 'snap_a.json'
+     $snapB = Join-Path $tmpRoot 'snap_b.json'
+-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\perf-audit.ps1') -OutJson $snapA -SkipBatteryXml | Out-Null
++    & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\perf-audit.ps1') -OutJson $snapA -SkipBatteryXml | Out-Null
+     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $snapA)) {
+         throw "perf-audit.ps1 failed to produce $snapA"
+     }
+@@ -79,7 +79,7 @@ try {
+     Pass "perf-audit.ps1 read-only snapshot OK (RAM=$($jA.metrics.ram_total_gb)GB, PoolTags=$(@($jA.top_pool_tags).Count))"
+ 
+     Copy-Item -LiteralPath $snapA -Destination $snapB -Force
+-    $cmpOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\compare-perf.ps1') -BeforeJson $snapA -AfterJson $snapB 2>&1
++    $cmpOut = & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\compare-perf.ps1') -BeforeJson $snapA -AfterJson $snapB 2>&1
+     if ($LASTEXITCODE -ne 0 -or (($cmpOut -join "`n") -notmatch 'AC Power Mode Overlay')) {
+         throw "compare-perf.ps1 failed"
+     }
+@@ -89,7 +89,7 @@ function Invoke-ChildPsExitCode([string[]]$ArgList) {
+     $prev = $ErrorActionPreference
+     $ErrorActionPreference = 'Continue'
+     try {
+-        $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass @ArgList 2>&1
++        $null = & pwsh.exe -NoProfile -ExecutionPolicy Bypass @ArgList 2>&1
+         return $LASTEXITCODE
+     } finally {
+         $ErrorActionPreference = $prev

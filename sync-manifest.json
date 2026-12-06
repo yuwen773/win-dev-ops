@@ -1,41 +1,41 @@
 {
   "suite": "win-dev-ops",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "owner": "yuwen773",
   "specialists": [
     {
       "name": "windows-storage-ops",
       "repo": "https://github.com/yuwen773/windows-storage-ops.git",
       "tag": "v1.1.2",
-      "commit": "d423136",
+      "commit": "d423136890d1d068609f308db264a8749db8b557",
       "pillar": "Storage"
     },
     {
       "name": "windows-network-ops",
       "repo": "https://github.com/yuwen773/windows-network-ops.git",
       "tag": "v1.0.0",
-      "commit": "1eee9b6",
+      "commit": "1eee9b6cc972e614ce312a3d2d7963a832ee2c4b",
       "pillar": "Network"
     },
     {
       "name": "windows-app-migrate",
       "repo": "https://github.com/yuwen773/windows-app-migrate.git",
       "tag": "v1.0.0",
-      "commit": "621f32c",
+      "commit": "621f32c2305038b09787e76c53bd290fe13bb9e7",
       "pillar": "Apps"
     },
     {
       "name": "windows-perf-ops",
       "repo": "https://github.com/yuwen773/windows-perf-ops.git",
       "tag": "v1.0.0",
-      "commit": "8ccaf46",
+      "commit": "8ccaf460f7b5caad6cde85146bf31d4aa663dfe0",
       "pillar": "Performance"
     },
     {
       "name": "windows-env-ops",
       "repo": "https://github.com/yuwen773/windows-env-ops.git",
       "tag": "v1.0.0",
-      "commit": "cdaf0cf",
+      "commit": "cdaf0cf5045aa97bd2f45a5c2b4c1eb11d809d94",
       "pillar": "Environment"
     }
   ]

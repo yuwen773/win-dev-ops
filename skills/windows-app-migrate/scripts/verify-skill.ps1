@@ -100,7 +100,7 @@ if ($leaks.Count -eq 0) {
 }
 
 # 4. Zero-arg smoke test on app-audit.ps1
-$auditOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir 'app-audit.ps1') 2>&1)
+$auditOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir 'app-audit.ps1') 2>&1)
 if ($LASTEXITCODE -eq 0 -and ($auditOut -join "`n") -match 'Usage:') {
     Pass "app-audit.ps1 zero-arg help OK"
 } else {
@@ -168,7 +168,7 @@ try {
     $verScript   = Join-Path $scriptDir 'verify-relocation.ps1'
 
     # 5a. Audit live sandbox (read-only): flat install WITH sibling app MUST detect True
-    $audOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir 'app-audit.ps1') -TargetExe (Join-Path $srcDir 'DemoApp.exe') -SkipRegistryScan 2>&1)
+    $audOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir 'app-audit.ps1') -TargetExe (Join-Path $srcDir 'DemoApp.exe') -SkipRegistryScan 2>&1)
     if ($LASTEXITCODE -eq 0 -and ($audOut -join "`n") -match 'Flat/Shared Parent Detected = True') {
         Pass "Sandbox app-audit.ps1 detected flat install & protected neighbors"
     } else {
@@ -182,7 +182,7 @@ try {
     Set-Content -LiteralPath (Join-Path $dedDir 'beacon_report.log') -Value '' -Encoding ASCII
     $dedXml = "<Uninstall><Files><Dir path=`"$dedDir`"/><File path=`"$dedDir\SoloApp.exe`"/></Files></Uninstall>"
     [System.IO.File]::WriteAllText((Join-Path $dedDir 'Uninstall.xml'), $dedXml, (New-Object System.Text.UTF8Encoding($false)))
-    $dedOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir 'app-audit.ps1') -TargetExe (Join-Path $dedDir 'SoloApp.exe') -SkipRegistryScan 2>&1)
+    $dedOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $scriptDir 'app-audit.ps1') -TargetExe (Join-Path $dedDir 'SoloApp.exe') -SkipRegistryScan 2>&1)
     if ($LASTEXITCODE -eq 0 -and ($dedOut -join "`n") -match 'Flat/Shared Parent Detected = False') {
         Pass "Regression: dedicated subfolder + runtime .log does NOT falsely flag flat install"
     } else {
@@ -190,7 +190,7 @@ try {
     }
 
     # 5b. Auth Gate Block (-Execute without -ConfirmedByUser MUST exit 2)
-    $null = @(powershell -NoProfile -ExecutionPolicy Bypass -File $relocScript -PlanPath $planPath -Execute -RunRootOverride $runDir 2>&1)
+    $null = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $relocScript -PlanPath $planPath -Execute -RunRootOverride $runDir 2>&1)
     if ($LASTEXITCODE -eq 2 -and -not (Test-Path -LiteralPath $dstDir)) {
         Pass "Auth Gate blocked unconfirmed -Execute (exit=2, 0 mutations)"
     } else {
@@ -202,7 +202,7 @@ try {
     $badPlan.moveFiles = @('DemoApp.exe', 'neighbor.exe')
     $badPlanPath = Join-Path $sandbox 'bad-plan.json'
     [System.IO.File]::WriteAllText($badPlanPath, ($badPlan | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
-    $badOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File $relocScript -PlanPath $badPlanPath -RunRootOverride $runDir 2>&1)
+    $badOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $relocScript -PlanPath $badPlanPath -RunRootOverride $runDir 2>&1)
     if ($LASTEXITCODE -ne 0 -and ($badOut -join "`n") -match 'NEIGHBOR SAFETY GUARD TRIGGERED') {
         Pass "Neighbor Safety Guard rejected plan touching protected sibling"
     } else {
@@ -210,7 +210,7 @@ try {
     }
 
     # 5d. Default Dry-Run preview (0 mutations)
-    $dryOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File $relocScript -PlanPath $planPath -RunRootOverride $runDir 2>&1)
+    $dryOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $relocScript -PlanPath $planPath -RunRootOverride $runDir 2>&1)
     if ($LASTEXITCODE -eq 0 -and ($dryOut -join "`n") -match 'DRY-RUN COMPLETE' -and -not (Test-Path -LiteralPath $dstDir)) {
         Pass "Sandbox Dry-Run preview OK (0 mutations)"
     } else {
@@ -218,7 +218,7 @@ try {
     }
 
     # 5e. Authorized Execute
-    $exOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File $relocScript -PlanPath $planPath -Execute -ConfirmedByUser -RunRootOverride $runDir 2>&1)
+    $exOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $relocScript -PlanPath $planPath -Execute -ConfirmedByUser -RunRootOverride $runDir 2>&1)
     if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath (Join-Path $dstDir 'DemoApp.exe')) -and (Test-Path -LiteralPath (Join-Path $srcDir 'neighbor.exe'))) {
         Pass "Sandbox Authorized Execute boxed app atomically with neighbors untouched"
     } else {
@@ -226,7 +226,7 @@ try {
     }
 
     # 5f. Post-Migration Verification Gate (verify-relocation.ps1)
-    $verOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File $verScript -RunDir $runDir 2>&1)
+    $verOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $verScript -RunDir $runDir 2>&1)
     if ($LASTEXITCODE -eq 0 -and ($verOut -join "`n") -match 'FAIL=0') {
         Pass "Sandbox verify-relocation.ps1 passed 100% of assertions"
     } else {
@@ -235,7 +235,7 @@ try {
 
     # 5g. LIFO Undo Rollback
     $undoScript = Join-Path $runDir 'undo.ps1'
-    $unOut = @(powershell -NoProfile -ExecutionPolicy Bypass -File $undoScript -ConfirmUndo 2>&1)
+    $unOut = @(pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $undoScript -ConfirmUndo 2>&1)
     $scRestored = $shell.CreateShortcut($lnkPath)
     $xmlRestored = Get-Content -LiteralPath (Join-Path $srcDir 'Uninstall.xml') -Raw -Encoding UTF8
     $undoOk = ($LASTEXITCODE -eq 0) -and

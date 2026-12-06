@@ -19,6 +19,11 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
       - name: Verify required suite files
         shell: pwsh
         run: |
@@ -43,7 +48,58 @@ jobs:
             Write-Host "[PASS] $f exists"
           }
 
-      - name: Run full multi-runtime plugin verification gate
-        shell: powershell
+      - name: Install OCR and CLI test dependencies
+        shell: pwsh
         run: |
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-plugin.ps1
+          choco install tesseract ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:ProgramFiles\Tesseract-OCR" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          npm install --global @openai/codex@0.173.0 @anthropic-ai/claude-code@2.1.331
+          exit $LASTEXITCODE
+
+      - name: Verify pinned specialist payloads
+        shell: pwsh
+        run: ./scripts/sync-skills.ps1 -SourceMode Remote -Check
+
+      - name: Verify manifests, recoverability and package privacy
+        shell: pwsh
+        run: |
+          ./scripts/verify-plugin.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/build-plugin-package.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'win-dev-ops-package')
+
+      - name: Verify native Codex marketplace installation
+        shell: pwsh
+        run: ./tests/verify-runtime-installs.ps1 -Runtime Codex -Bundle (Join-Path $env:RUNNER_TEMP 'win-dev-ops-package')
+
+      - name: Verify native Claude Code marketplace installation
+        shell: pwsh
+        run: ./tests/verify-runtime-installs.ps1 -Runtime Claude -Bundle (Join-Path $env:RUNNER_TEMP 'win-dev-ops-package')
+
+      - name: Verify skills.sh skill installation
+        shell: pwsh
+        run: ./tests/verify-runtime-installs.ps1 -Runtime SkillsSh -Bundle (Join-Path $env:RUNNER_TEMP 'win-dev-ops-package')
+
+      - name: Verify native Antigravity installation when available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command agy -ErrorAction SilentlyContinue)) {
+            Write-Host '::notice::Antigravity native installation requires an Antigravity test host.'
+            exit 0
+          }
+          ./tests/verify-runtime-installs.ps1 -Runtime Antigravity -Bundle (Join-Path $env:RUNNER_TEMP 'win-dev-ops-package')
+
+      - name: Verify routing fixtures
+        shell: pwsh
+        run: ./tests/verify-routing.ps1
+
+      - name: Exercise Codex model routing when authorized
+        shell: pwsh
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          if (-not $env:OPENAI_API_KEY) {
+            Write-Host '::notice::Codex model routing skipped because this run has no API credential.'
+            exit 0
+          }
+          ./tests/verify-routing.ps1 -RunModel

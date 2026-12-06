@@ -48,3 +48,19 @@ user's non-system data drive (e.g., `D:\` or `E:\` if a second SSD is present).
    - **Rule**: Migrate **cold/static assets first**; keep hot/active projects in place until a natural iteration boundary unless the user explicitly chooses full migration after reviewing the coupling trade-offs.
 4. **Single-Disk Myth**:
    - When `C:` and `D:` are partitions on Disk 0, moving data from `C:` to `D:` relieves `C:` fullness and OS reinstall risk, but does **NOT** isolate I/O, reduce total SSD wear, or provide redundancy. Prioritize **RAM upgrades** (when RAM >85% + active paging) and **3-2-1 backup** before recommending a second SSD unless local AI model weights/datasets demand capacity.
+
+---
+
+## 4. Anti-Bloat Lifecycle Governance (Stop Recurring C/D Creep)
+
+1. **Native Config Backstops Beat Env Vars Alone**:
+   - Subprocesses launched by IDEs, background daemons, or non-inheriting shells frequently ignore User env vars (`UV_CACHE_DIR`, `PIP_CACHE_DIR`, `NPM_CONFIG_CACHE`, `RUSTUP_HOME`, `PLAYWRIGHT_BROWSERS_PATH`) and silently write gigabytes back onto `C:`.
+   - Always pair env vars with native tool configs (`%APPDATA%\uv\uv.toml`, `%APPDATA%\pip\pip.ini`, `%USERPROFILE%\.npmrc`, `%LOCALAPPDATA%\pnpm\config\rc`, `%USERPROFILE%\.m2\settings.xml`).
+2. **Windows Storage Sense Weekly Cadence (Zero-Admin, Safe)**:
+   - Under `HKCU\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy`, default `2048=0` only triggers when disk space is already critical.
+   - Recommend `2048=7` (weekly) and `256=14` (14-day Recycle Bin), while explicitly preserving `32=0` (never auto-delete `Downloads`) and saving a rollback script.
+3. **Lifecycle TTL Hygiene**:
+   - **Git / AI Worktrees**: Remove clean (`Dirty=0`) secondary worktrees immediately after merge via `git worktree remove` + `git worktree prune`.
+   - **Ephemeral Docker Test Stacks**: Pass `--rm` for one-off test containers and tear down test stacks with `docker compose down -v` before `docker_data.vhdx` balloons; compact `.vhdx` via [invoke-admin-storage-ops.ps1](../scripts/invoke-admin-storage-ops.ps1) when sparse space grows large.
+   - **Migration Cold Backups (7-Day TTL)**: Tag `migration-backups` / `.bak` folders with a date and delete verified backups after 7 days so multi-GB VHDX snapshots are never forgotten.
+   - **PageFile Bloat**: When `C:\pagefile.sys` exceeds physical RAM (e.g. 28 GB on a 16 GB RAM host), cap it reversibly (e.g. `4096–12288 MB`, never disable it) via [invoke-admin-storage-ops.ps1](../scripts/invoke-admin-storage-ops.ps1) and investigate RAM pressure via `windows-perf-ops`.

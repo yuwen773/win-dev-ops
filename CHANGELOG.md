@@ -2,6 +2,18 @@
 
 All notable changes to the `win-dev-ops` plugin suite will be documented in this file.
 
+## [1.0.1] - 2026-12-06
+
+- Triage schema v2: every pillar now reports `coverage` (`measured`/`partial`/`unavailable`/`skipped`) and a `reason`, the scorecard prints a coverage line, and the environment sub-audit starts concurrently inside a configurable `-BudgetSeconds` window (default 25s) instead of consuming the leftover budget. The verification gate now rejects an incomplete scorecard unless `-MinMeasuredPillars` is relaxed.
+- Add `<5ms` cross-pillar `pagefile.sys` bloat detection to `win-dev-triage` (`>=16 GB` and exceeding physical RAM downgrades Storage to `YELLOW` with a `windows-perf-ops` handoff hint).
+- Report unavailable and skipped triage checks explicitly. Bound the environment subprocess to the remaining triage budget and retain native performance readings when CIM is unavailable.
+- Persist undo steps before executing storage, environment, and performance changes. Quarantine storage cleanup targets by default, sweep live-locked caches via `Remove-FilesBestEffort` under authorized permanent disposition (`clean_cache_best_effort`), and report failed batches with a nonzero exit.
+- Harden `windows-storage-ops` from live workstation field ops: fix `git worktree list --porcelain` parsing (`CLEAN`/`DIRTY`/`MISSING_PRUNABLE`/`LOCKED`/`UNREADABLE`), add C-drive cache backflow detection, native config backstop checks (`uv.toml`/`pip.ini`/`.npmrc`/`pnpm\config\rc`/`settings.xml`), Windows Storage Sense policy audit, AI agent footprint & VHDX/7-day backup TTL discovery, upgrade `quarterly-audit.ps1` into a zero-hardcoded Drift Sentinel with an opt-in silent weekly scheduler (`install-drift-sentinel.ps1`), and add reusable single-UAC Admin optimizer (`invoke-admin-storage-ops.ps1` for PageFile capping with exact-state rollback, `Optimize-VHD`/`diskpart` VHDX compaction, and bundled SMART/DO/VSS diagnostics).
+- Keep IPv4 address changes in profile preview while DNS changes use a saved adapter snapshot and a durable rollback.
+- Decode `netsh`/`arp`/`ping`/`tracert` output from raw bytes (strict UTF-8 first, OEM code page fallback) so localized network audits no longer produce mojibake in redirected or CI shells. Write machine-readable perf snapshots as UTF-8 without BOM.
+- Emit `structured_findings[]` from `perf-audit.ps1` with evidence, remediation class, suggested reversible actions, and review-only candidates. Add `plan-from-audit.ps1` to draft an `invoke-perf-plan.ps1` plan from automatic findings only, plus parameter-level safety guards and an audit-to-plan Dry-Run regression test.
+- Verify pinned commits, staged skill contents, package privacy, and separate install routes. Run PowerShell invocations with `pwsh.exe`.
+
 ## [1.0.0] - 2026-12-03
 
 ### Added

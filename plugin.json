@@ -1,7 +1,7 @@
 {
   "name": "win-dev-ops",
   "displayName": "Win Dev Ops Suite",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "All-in-one evidence-first Windows 10/11 developer workstation operations plugin: 15-second 5-pillar read-only triage plus 5 reversible specialists for Storage, Network/TUN, App Boxing, Performance/Power, and Environment/PATH.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

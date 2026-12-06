@@ -46,12 +46,12 @@ foreach ($f in $psFiles) {
 $scanFiles = @(Get-ChildItem -Path $skillDir -Recurse -File | Where-Object {
     $_.FullName -notmatch '\\\.git\\|\\dist\\|\\__pycache__\\' -and $_.Name -ne 'verify-skill.ps1'
 })
-$bannedRegex = 'C:\\Users\\yuwen|D:\\programe|MECHREVO|AutoNetGuard|WpsUpdateTask_yuwen|ghp_[A-Za-z0-9]{20,}'
+$bannedRegex = ([regex]::Escape($env:USERPROFILE) + '|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,}')
 $leaks = @()
 foreach ($sf in $scanFiles) {
     $txt = [System.IO.File]::ReadAllText($sf.FullName, [System.Text.Encoding]::UTF8)
     if ($txt -match $bannedRegex) {
-        $leaks += "$($sf.FullName.Replace($skillDir + '\', '')) matched '$($Matches[0])'"
+        $leaks += "$($sf.FullName.Replace($skillDir + '\', '')) matched a blocked pattern"
     }
 }
 if ($leaks.Count -gt 0) {
@@ -68,7 +68,7 @@ $sandboxReg = "HKCU:\Software\WindowsPerfOpsVerifySandbox_$PID"
 try {
     $snapA = Join-Path $tmpRoot 'snap_a.json'
     $snapB = Join-Path $tmpRoot 'snap_b.json'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\perf-audit.ps1') -OutJson $snapA -SkipBatteryXml | Out-Null
+    & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\perf-audit.ps1') -OutJson $snapA -SkipBatteryXml | Out-Null
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $snapA)) {
         throw "perf-audit.ps1 failed to produce $snapA"
     }
@@ -79,7 +79,7 @@ try {
     Pass "perf-audit.ps1 read-only snapshot OK (RAM=$($jA.metrics.ram_total_gb)GB, PoolTags=$(@($jA.top_pool_tags).Count))"
 
     Copy-Item -LiteralPath $snapA -Destination $snapB -Force
-    $cmpOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\compare-perf.ps1') -BeforeJson $snapA -AfterJson $snapB 2>&1
+    $cmpOut = & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $skillDir 'scripts\compare-perf.ps1') -BeforeJson $snapA -AfterJson $snapB 2>&1
     if ($LASTEXITCODE -ne 0 -or (($cmpOut -join "`n") -notmatch 'AC Power Mode Overlay')) {
         throw "compare-perf.ps1 failed"
     }
@@ -89,7 +89,7 @@ function Invoke-ChildPsExitCode([string[]]$ArgList) {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass @ArgList 2>&1
+        $null = & pwsh.exe -NoProfile -ExecutionPolicy Bypass @ArgList 2>&1
         return $LASTEXITCODE
     } finally {
         $ErrorActionPreference = $prev

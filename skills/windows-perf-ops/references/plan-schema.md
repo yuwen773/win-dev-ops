@@ -12,6 +12,36 @@ Every remediation run is driven by a declarative JSON plan validated before Dry-
 }
 ```
 
+## Generated Drafts (`plan-from-audit.ps1`)
+
+`perf-audit.ps1 -OutJson` writes a machine-readable `structured_findings[]` array next to the
+legacy human-readable `findings[]` strings. Each entry follows this shape:
+
+```json
+{
+  "code": "P0_AC_POWER_OVERLAY_EFFICIENCY",
+  "severity": "P0",
+  "title": "AC power is pinned to Best Power Efficiency",
+  "remediation_class": "automatic",
+  "evidence": { "ac_overlay_guid": "961cc777-..." },
+  "suggested_actions": [ { "type": "set_power_overlay", "power_source": "AC", "target_overlay": "best_performance" } ],
+  "candidates": [],
+  "rationale": "Switch via powrprof.dll; undo_admin.ps1 restores the prior overlay."
+}
+```
+
+- `remediation_class: automatic` — safe, reversible actions that may be drafted.
+- `remediation_class: manual` — requires human judgement; only `candidates` are provided
+  (service/task/process options) and they are never auto-applied.
+- `remediation_class: informational` — no action.
+
+`plan-from-audit.ps1 -AuditPath <audit.json> -OutPlan <plan.json>` converts automatic findings
+into an `invoke-perf-plan.ps1` draft. The draft adds `source_audit`, `generated_by`,
+`generated_at`, and `skipped_findings[]`. Generation is read-only with respect to the system;
+the draft MUST still go through the default Dry-Run and explicit user approval. If no automatic
+actions exist, the script exits `3` and writes nothing.
+
+
 ## Supported Action Types
 
 ### User-Mode Plane (Executed First, Reverted by `undo.ps1`)

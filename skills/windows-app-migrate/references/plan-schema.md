@@ -5,10 +5,10 @@ passed via `-PlanPath`:
 
 ```powershell
 # 1. Default Dry-Run preview (read-only, modifies nothing)
-powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-app-relocate.ps1" -PlanPath .\plan.json
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-app-relocate.ps1" -PlanPath .\plan.json
 
 # 2. Authorized execution (ONLY after explicit user approval)
-powershell -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-app-relocate.ps1" -PlanPath .\plan.json -Execute -ConfirmedByUser
+pwsh.exe -NoProfile -ExecutionPolicy Bypass -File "<SKILL_DIR>\scripts\invoke-app-relocate.ps1" -PlanPath .\plan.json -Execute -ConfirmedByUser
 ```
 
 ---
