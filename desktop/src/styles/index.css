@@ -32,10 +32,34 @@ body {
 
 html[data-theme="light"] .aurora-backdrop {
   background:
-    radial-gradient(60rem 40rem at 12% 8%, rgba(56, 189, 248, 0.25), transparent 60%),
-    radial-gradient(50rem 36rem at 88% 12%, rgba(168, 85, 247, 0.2), transparent 62%),
-    radial-gradient(46rem 38rem at 50% 100%, rgba(16, 185, 129, 0.18), transparent 60%),
-    linear-gradient(160deg, #f4f6fb 0%, #e9eef8 55%, #f4f6fb 100%);
+    radial-gradient(60rem 40rem at 10% 6%, rgba(14, 165, 233, 0.55), transparent 62%),
+    radial-gradient(52rem 38rem at 90% 10%, rgba(147, 51, 234, 0.45), transparent 64%),
+    radial-gradient(48rem 40rem at 50% 104%, rgba(16, 185, 129, 0.42), transparent 62%),
+    linear-gradient(160deg, #e6eefc 0%, #d3e0f6 55%, #e6eefc 100%);
+}
+
+html[data-theme="light"] {
+  --lg-glass: rgba(255, 255, 255, 0.52);
+  --lg-glass-active: rgba(255, 255, 255, 0.68);
+  --lg-sidebar-glass: rgba(255, 255, 255, 0.42);
+  --lg-surface: rgba(255, 255, 255, 0.6);
+  --lg-edge: rgba(255, 255, 255, 0.95);
+  --lg-drop: rgba(15, 23, 42, 0.26);
+}
+
+.wdo-card {
+  border-radius: 18px;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.1),
+    0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 18px 40px -18px rgba(2, 6, 23, 0.55);
+}
+
+html[data-theme="light"] .wdo-card {
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 22px 44px -18px rgba(15, 23, 42, 0.38);
 }
 
 html[data-reduce-transparency="true"] {

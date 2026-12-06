@@ -1,14 +1,49 @@
 import { useCallback, useState } from "react";
-import { Button, GlassSurface, Input, Segmented, Spinner } from "../ui/primitives";
+import { Button, GlassSurface, Input, Segmented } from "../ui/primitives";
 import { engine } from "../engine/client";
 import { parseStorageAudit } from "../contracts/parse";
 import { describeFinding } from "../copy/storage";
 import type { StorageAudit } from "../contracts/types";
 import { formatBytes } from "../lib/format";
 import { useI18n } from "../i18n/useI18n";
+import type { TranslationKey } from "../i18n/dict";
 
 export interface StorageStudioProps {
   onDraftReady: (draftPath: string) => void;
+}
+
+const coverageValueKeys: Record<string, TranslationKey> = {
+  measured: "coverage.measured",
+  partial: "coverage.partial",
+  unavailable: "coverage.unavailable",
+  skipped: "coverage.skipped",
+};
+
+function coverageValue(value: string, t: (key: TranslationKey) => string): string {
+  const key = coverageValueKeys[value];
+  return key ? t(key) : value;
+}
+
+const configStatusKeys: Record<string, TranslationKey> = {
+  configured: "configStatus.configured",
+  missing: "configStatus.missing",
+  not_detected: "configStatus.notDetected",
+  unknown: "configStatus.unknown",
+};
+
+function configStatusValue(value: string, t: (key: TranslationKey) => string): string {
+  const key = configStatusKeys[value];
+  return key ? t(key) : value;
+}
+
+function findingMeta(parameters: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (typeof parameters.name === "string") parts.push(parameters.name);
+  if (typeof parameters.size_gib === "number") parts.push(`${parameters.size_gib} GB`);
+  if (typeof parameters.env_var === "string") parts.push(parameters.env_var);
+  if (typeof parameters.path === "string") parts.push(parameters.path);
+  if (typeof parameters.config_hint === "string") parts.push(parameters.config_hint);
+  return parts.join(" · ");
 }
 
 export function StorageStudio({ onDraftReady }: StorageStudioProps) {
@@ -62,13 +97,15 @@ export function StorageStudio({ onDraftReady }: StorageStudioProps) {
   }, [disposition, onDraftReady, path]);
 
   return (
-    <section className="flex flex-col gap-4 p-4">
-      <header className="flex items-center gap-3">
-        <h1 className="text-base font-semibold">{t("storage.title")}</h1>
-        <Button onClick={runAudit} disabled={running} loading={running}>
+    <section className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-6 py-6">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h1 className="text-lg font-semibold">{t("storage.title")}</h1>
+          <p className="max-w-xl text-xs text-[var(--lg-muted)]">{t("storage.description")}</p>
+        </div>
+        <Button variant="filled" onClick={runAudit} disabled={running} loading={running}>
           {running ? t("common.running") : t("storage.runAudit")}
         </Button>
-        {running && <Spinner size="sm" />}
       </header>
       {problem && (
         <p className="text-sm">
@@ -77,13 +114,21 @@ export function StorageStudio({ onDraftReady }: StorageStudioProps) {
           {problem.message}
         </p>
       )}
-      {!audit && !problem && <p className="text-sm">{t("storage.empty")}</p>}
+      {!audit && !problem && (
+        <GlassSurface variant="regular" className="wdo-card flex flex-col gap-2 p-4">
+          <p className="text-sm">{t("storage.empty")}</p>
+          <p className="text-xs text-[var(--lg-muted)]">{t("storage.pendingHint")}</p>
+        </GlassSurface>
+      )}
       {audit && (
-        <GlassSurface variant="regular" className="flex flex-col gap-3 p-3">
+        <GlassSurface variant="regular" className="wdo-card flex flex-col gap-3 p-4">
           <p className="text-xs">{t("storage.collectedAt", { time: audit.collected_at })}</p>
-          <p className="text-xs">
-            {t("storage.coverage")}: volumes={audit.coverage.volumes} cache_backflow={audit.coverage.cache_backflow}{" "}
-            native_config={audit.coverage.native_config} git_worktrees={audit.coverage.git_worktrees}
+          <p className="text-xs text-[var(--lg-muted)]">
+            {t("storage.coverage")}: {t("storage.coverageVolumes")}=
+            {coverageValue(audit.coverage.volumes, t)} · {t("storage.coverageCacheBackflow")}=
+            {coverageValue(audit.coverage.cache_backflow, t)} · {t("storage.coverageNativeConfig")}=
+            {coverageValue(audit.coverage.native_config, t)} · {t("storage.coverageGitWorktrees")}=
+            {coverageValue(audit.coverage.git_worktrees, t)}
           </p>
           <table className="w-full text-left text-xs">
             <thead>
@@ -100,7 +145,7 @@ export function StorageStudio({ onDraftReady }: StorageStudioProps) {
                   <td className="py-1">{volume.drive_letter}</td>
                   <td className="py-1">{formatBytes(volume.total_bytes, unknown)}</td>
                   <td className="py-1">{formatBytes(volume.available_bytes, unknown)}</td>
-                  <td className="py-1">{volume.collection_status}</td>
+                  <td className="py-1">{coverageValue(volume.collection_status, t)}</td>
                 </tr>
               ))}
             </tbody>
@@ -115,6 +160,9 @@ export function StorageStudio({ onDraftReady }: StorageStudioProps) {
                   <p className="font-semibold">
                     {copy.title} · {finding.severity}
                   </p>
+                  {findingMeta(finding.parameters) && (
+                    <p className="text-[var(--lg-muted)]">{findingMeta(finding.parameters)}</p>
+                  )}
                   <p>{copy.explanation}</p>
                   <p>{copy.risk}</p>
                   <p>{copy.reversibility}</p>
@@ -138,7 +186,7 @@ export function StorageStudio({ onDraftReady }: StorageStudioProps) {
                   <td className="py-1">{config.tool}</td>
                   <td className="py-1">{config.env_var}</td>
                   <td className="py-1 break-all">{config.config_path ?? unknown}</td>
-                  <td className="py-1">{config.status}</td>
+                  <td className="py-1">{configStatusValue(config.status, t)}</td>
                 </tr>
               ))}
             </tbody>
@@ -168,7 +216,7 @@ export function StorageStudio({ onDraftReady }: StorageStudioProps) {
           </table>
         </GlassSurface>
       )}
-      <GlassSurface variant="regular" className="flex flex-col gap-3 p-3">
+      <GlassSurface variant="regular" className="wdo-card flex max-w-2xl flex-col gap-3 p-4">
         <h2 className="text-sm font-semibold">{t("storage.draft")}</h2>
         <label className="flex flex-col gap-1 text-xs">
           {t("storage.draftPath")}

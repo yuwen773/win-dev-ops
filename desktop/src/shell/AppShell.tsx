@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Cpu, HardDrive, History, Inbox, LayoutDashboard, Network, Package, Terminal } from "lucide-react";
+import { Archive, Cpu, HardDrive, History, Inbox, LayoutDashboard, Network, Package, Terminal } from "lucide-react";
 import {
   Button,
   GlassSurface,
   Segmented,
   Sidebar,
   SidebarContent,
+  SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
@@ -75,7 +75,7 @@ export function AppShell() {
     { view: null, label: t("nav.performance"), icon: <Cpu size={18} /> },
     { view: null, label: t("nav.environment"), icon: <Terminal size={18} /> },
     { view: null, label: t("nav.timeMachine"), icon: <History size={18} /> },
-    { view: null, label: t("nav.quarantine"), icon: <History size={18} /> },
+    { view: null, label: t("nav.quarantine"), icon: <Archive size={18} /> },
     { view: null, label: t("nav.inbox"), icon: <Inbox size={18} /> },
   ];
 
@@ -113,7 +113,7 @@ export function AppShell() {
   ];
 
   return (
-    <SidebarProvider>
+    <SidebarProvider className="h-screen overflow-hidden">
       <AuroraBackdrop />
       <Sidebar collapsible="icon">
         <SidebarHeader>
@@ -121,7 +121,6 @@ export function AppShell() {
         </SidebarHeader>
         <SidebarContent>
           <SidebarGroup>
-            <SidebarGroupLabel>{t("app.name")}</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
                 {navItems.map((item) => (
@@ -129,6 +128,7 @@ export function AppShell() {
                     <SidebarMenuButton
                       isActive={item.view !== null && item.view === view}
                       disabled={item.view === null}
+                      className={item.view === null ? "opacity-45" : undefined}
                       title={item.view === null ? t("nav.planned") : item.label}
                       onClick={() => {
                         if (item.view) setView(item.view);
@@ -143,12 +143,32 @@ export function AppShell() {
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
+        <SidebarFooter>
+          {health?.supported ? (
+            <div
+              className="flex items-center gap-2 px-2 py-1 text-xs"
+              title={t("runtime.scriptsRoot", { path: health.scripts_root })}
+            >
+              <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400" />
+              <span className="truncate">{t("runtime.ready", { version: health.version ?? "—" })}</span>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2 px-2 py-1 text-xs">
+              <span>{health ? t("runtime.missing") : t("runtime.checking")}</span>
+              {health && (
+                <Button size="sm" onClick={detect}>
+                  {t("runtime.redetect")}
+                </Button>
+              )}
+            </div>
+          )}
+        </SidebarFooter>
       </Sidebar>
-      <SidebarInset>
+      <SidebarInset className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <Toolbar items={toolbarItems} />
-        {healthProblem && <p className="px-4 text-sm">{healthProblem}</p>}
+        {healthProblem && <p className="px-6 text-sm">{healthProblem}</p>}
         {health && !health.supported && (
-          <GlassSurface variant="regular" className="m-4 flex flex-col gap-2 p-3">
+          <GlassSurface variant="regular" className="wdo-card mx-6 mt-4 flex flex-col gap-2 p-4">
             <p className="text-sm">{t("runtime.missing")}</p>
             <p className="text-xs">{health.install_hint ?? t("runtime.installHint")}</p>
             <div>
@@ -158,19 +178,11 @@ export function AppShell() {
             </div>
           </GlassSurface>
         )}
-        {health?.supported && (
-          <p className="px-4 pt-2 text-xs">
-            {t("runtime.ready", { version: health.version ?? unknownVersion })} ·{" "}
-            {t("runtime.scriptsRoot", { path: health.scripts_root })}
-          </p>
-        )}
-        <main className="flex-1 overflow-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto">
           {view === "triage" ? <TriageDeck /> : <StorageStudio onDraftReady={openDrawer} />}
-        </main>
+        </div>
       </SidebarInset>
       <ExecutionDrawer open={drawerOpen} onOpenChange={setDrawerOpen} draftPath={draftPath} />
     </SidebarProvider>
   );
 }
-
-const unknownVersion = "—";
