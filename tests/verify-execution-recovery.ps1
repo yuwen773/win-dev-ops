@@ -106,16 +106,22 @@ try {
     & git -C $wtRepo add README.md
     & git -C $wtRepo commit -q -m 'init'
     & git -C $wtRepo worktree add -q -b 'feat-clean' $wtClean
+    if ($LASTEXITCODE) { throw 'Could not create the clean worktree fixture.' }
     & git -C $wtRepo worktree add -q -b 'feat-gone' $wtGone
+    if ($LASTEXITCODE) { throw 'Could not create the missing worktree fixture.' }
     & git -C $wtRepo worktree lock $wtGone
+    if ($LASTEXITCODE) { throw 'Could not lock the missing worktree fixture.' }
     Remove-Item -LiteralPath $wtGone -Recurse -Force
     $wtParsed = @(Get-GitWorktreesDetailed -RepoPath $wtRepo)
-    $parsedClean = $wtParsed | Where-Object { $_.WinPath -ieq $wtClean } | Select-Object -First 1
-    $parsedGone  = $wtParsed | Where-Object { $_.WinPath -ieq $wtGone }  | Select-Object -First 1
-    if (-not $parsedClean -or $parsedClean.State -ne 'CLEAN' -or $parsedClean.DirtyFiles -ne 0) {
+    # Git can print the long spelling of a path created through an 8.3 TEMP alias.
+    $parsedClean = $wtParsed | Where-Object Branch -ceq 'feat-clean'
+    $parsedGone  = $wtParsed | Where-Object Branch -ceq 'feat-gone'
+    if (@($parsedClean).Count -ne 1 -or [IO.Path]::GetFileName($parsedClean.WinPath) -cne 'wt-clean' -or
+        $parsedClean.State -ne 'CLEAN' -or $parsedClean.DirtyFiles -ne 0) {
         throw 'Get-GitWorktreesDetailed failed to classify existing clean worktree.'
     }
-    if (-not $parsedGone -or $parsedGone.State -ne 'MISSING_PRUNABLE' -or -not $parsedGone.IsLocked -or $parsedGone.DirtyFiles -ne -1) {
+    if (@($parsedGone).Count -ne 1 -or [IO.Path]::GetFileName($parsedGone.WinPath) -cne 'wt-gone' -or
+        $parsedGone.State -ne 'MISSING_PRUNABLE' -or -not $parsedGone.IsLocked -or $parsedGone.DirtyFiles -ne -1) {
         throw 'Get-GitWorktreesDetailed misclassified a missing locked worktree.'
     }
 
