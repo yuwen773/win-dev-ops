@@ -57,7 +57,11 @@ fn is_supported(version: &str) -> bool {
 }
 
 pub fn detect_pwsh() -> Option<(PathBuf, String)> {
-    for candidate in candidate_paths() {
+    detect_candidates(candidate_paths())
+}
+
+fn detect_candidates(candidates: impl IntoIterator<Item = PathBuf>) -> Option<(PathBuf, String)> {
+    for candidate in candidates {
         if !candidate.is_file() {
             continue;
         }
@@ -68,6 +72,21 @@ pub fn detect_pwsh() -> Option<(PathBuf, String)> {
         }
     }
     None
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_probe_can_be_run_again_after_power_shell_becomes_available() {
+        let missing = std::env::temp_dir().join(crate::ops_runner::unique_token()).join("pwsh.exe");
+        assert!(detect_candidates([missing.clone()]).is_none());
+        let (installed, expected_version) = detect_pwsh().expect("PowerShell 7 for Windows verification");
+        let (path, version) = detect_candidates([missing, installed.clone()]).unwrap();
+        assert_eq!(path, installed);
+        assert_eq!(version, expected_version);
+    }
 }
 
 pub fn check_environment(scripts_root: &Path) -> RuntimeHealth {

@@ -7,6 +7,7 @@ import type { StorageAudit } from "../contracts/types";
 import { formatBytes } from "../lib/format";
 import { useI18n } from "../i18n/useI18n";
 import type { TranslationKey } from "../i18n/dict";
+import { DirectorySizes } from "./DirectorySizes";
 
 export interface StorageStudioProps {
   onDraftReady: (draftPath: string) => void;
@@ -216,6 +217,7 @@ export function StorageStudio({ onDraftReady }: StorageStudioProps) {
           </table>
         </GlassSurface>
       )}
+      <DirectorySizes drives={audit?.volumes.filter(volume => /^[A-Z]:?$/i.test(volume.drive_letter)).map(volume => volume.drive_letter) ?? []} />
       <GlassSurface variant="regular" className="wdo-card flex max-w-2xl flex-col gap-3 p-4">
         <h2 className="text-sm font-semibold">{t("storage.draft")}</h2>
         <label className="flex flex-col gap-1 text-xs">

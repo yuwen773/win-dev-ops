@@ -3,6 +3,13 @@
 
 :root {
   --wdo-canvas: #050811;
+  --wdo-status-green: #6ee7b7;
+  --wdo-status-yellow: #fcd34d;
+  --wdo-status-red: #fda4af;
+  --wdo-status-unknown: #a6b3c6;
+  --wdo-graph-grid: #697891;
+  --wdo-graph-text: #e2e8f0;
+  --wdo-graph-fill: rgba(56, 189, 248, 0.22);
 }
 
 html,
@@ -39,6 +46,13 @@ html[data-theme="light"] .aurora-backdrop {
 }
 
 html[data-theme="light"] {
+  --wdo-status-green: #065f46;
+  --wdo-status-yellow: #854500;
+  --wdo-status-red: #a41132;
+  --wdo-status-unknown: #475569;
+  --wdo-graph-grid: #718099;
+  --wdo-graph-text: #172554;
+  --wdo-graph-fill: rgba(3, 105, 161, 0.25);
   --lg-glass: rgba(255, 255, 255, 0.52);
   --lg-glass-active: rgba(255, 255, 255, 0.68);
   --lg-sidebar-glass: rgba(255, 255, 255, 0.42);

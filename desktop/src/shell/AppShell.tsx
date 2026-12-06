@@ -24,11 +24,13 @@ import {
 import { engine, type RuntimeHealth } from "../engine/client";
 import { ExecutionDrawer } from "../execution-drawer/ExecutionDrawer";
 import { TriageDeck } from "../studios/TriageDeck";
+import { useTriage } from "../studios/useTriage";
 import { StorageStudio } from "../studios/StorageStudio";
 import { usePreferences, type Theme } from "./PreferencesContext";
 import { useI18n } from "../i18n/useI18n";
 import type { Language } from "../i18n/dict";
 import { AuroraBackdrop } from "./AuroraBackdrop";
+import { LiveMetricCapsules } from "./LiveMetricCapsules";
 
 type View = "triage" | "storage";
 
@@ -47,6 +49,7 @@ export function AppShell() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [health, setHealth] = useState<RuntimeHealth | null>(null);
   const [healthProblem, setHealthProblem] = useState<string | null>(null);
+  const triage = useTriage();
 
   const detect = useCallback(async () => {
     setHealthProblem(null);
@@ -166,11 +169,17 @@ export function AppShell() {
       </Sidebar>
       <SidebarInset className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <Toolbar items={toolbarItems} />
+        <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-2 px-6 pt-2">
+          <LiveMetricCapsules report={triage.report} />
+          <Button variant="filled" size="sm" onClick={() => { setView("triage"); void triage.run(); }} disabled={triage.running || health?.supported === false} loading={triage.running}>
+            {triage.running ? t("common.running") : t("triage.run")}
+          </Button>
+        </div>
         {healthProblem && <p className="px-6 text-sm">{healthProblem}</p>}
         {health && !health.supported && (
           <GlassSurface variant="regular" className="wdo-card mx-6 mt-4 flex flex-col gap-2 p-4">
             <p className="text-sm">{t("runtime.missing")}</p>
-            <p className="text-xs">{health.install_hint ?? t("runtime.installHint")}</p>
+            <p className="text-xs">{t("runtime.installHint")}</p>
             <div>
               <Button size="sm" onClick={detect}>
                 {t("runtime.redetect")}
@@ -179,7 +188,7 @@ export function AppShell() {
           </GlassSurface>
         )}
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {view === "triage" ? <TriageDeck /> : <StorageStudio onDraftReady={openDrawer} />}
+          {view === "triage" ? <TriageDeck {...triage} /> : <StorageStudio onDraftReady={openDrawer} />}
         </div>
       </SidebarInset>
       <ExecutionDrawer open={drawerOpen} onOpenChange={setDrawerOpen} draftPath={draftPath} />

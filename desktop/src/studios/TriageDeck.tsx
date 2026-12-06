@@ -1,20 +1,11 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { Button, GlassSurface } from "../ui/primitives";
-import { engine } from "../engine/client";
-import { parseTriage } from "../contracts/parse";
+import { useMemo, type ReactNode } from "react";
+import { GlassSurface } from "../ui/primitives";
 import { normalizeTriageDetails, type TriageDetails } from "./triageDetails";
-import type { TriagePillar, TriageReport } from "../contracts/types";
+import type { TriagePillar } from "../contracts/types";
 import type { TranslationKey } from "../i18n/dict";
 import { useI18n } from "../i18n/useI18n";
-
-const statusTone: Record<string, string> = {
-  GREEN: "text-emerald-400",
-  YELLOW: "text-amber-400",
-  RED: "text-red-400",
-  UNKNOWN: "text-slate-400",
-  SKIP: "text-slate-400",
-  SKIPPED: "text-slate-400",
-};
+import { TriageRadar, TriageTrend } from "./TriageCharts";
+import type { useTriage } from "./useTriage";
 
 const pendingPillars: TranslationKey[] = [
   "nav.storage",
@@ -50,36 +41,8 @@ const flagKeys = new Set([
 
 type Translate = (key: TranslationKey, params?: Record<string, string | number>) => string;
 
-export function TriageDeck() {
+export function TriageDeck({ report, history, historyProblem, problem }: ReturnType<typeof useTriage>) {
   const { t } = useI18n();
-  const [report, setReport] = useState<TriageReport | null>(null);
-  const [running, setRunning] = useState(false);
-  const [problem, setProblem] = useState<{ message: string; unsupported: boolean } | null>(null);
-
-  const run = useCallback(async () => {
-    setRunning(true);
-    setProblem(null);
-    try {
-      const outcome = await engine.runTriage();
-      if (outcome.document === null) {
-        setReport(null);
-        setProblem({ message: outcome.message ?? `exit ${outcome.exit_code}`, unsupported: false });
-        return;
-      }
-      const parsed = parseTriage(outcome.document);
-      if (!parsed.ok) {
-        setReport(null);
-        setProblem({ message: parsed.message, unsupported: parsed.kind === "unsupported_version" });
-        return;
-      }
-      setReport(parsed.value);
-    } catch (cause) {
-      setReport(null);
-      setProblem({ message: cause instanceof Error ? cause.message : String(cause), unsupported: false });
-    } finally {
-      setRunning(false);
-    }
-  }, []);
 
   const details = useMemo(() => (report ? normalizeTriageDetails(report.details) : null), [report]);
 
@@ -90,17 +53,15 @@ export function TriageDeck() {
           <h1 className="text-lg font-semibold">{t("triage.title")}</h1>
           <p className="max-w-xl text-xs text-[var(--lg-muted)]">{t("triage.description")}</p>
         </div>
-        <Button variant="filled" onClick={run} disabled={running} loading={running}>
-          {running ? t("common.running") : t("triage.run")}
-        </Button>
       </header>
       {problem && (
-        <p className="text-sm">
+        <p role="alert" className="text-sm">
           {problem.unsupported ? t("common.unsupportedVersion") : t("common.error")}
           {" — "}
           {problem.message}
         </p>
       )}
+      {historyProblem && <p role="status" className="text-xs">{t("triage.historyError", { problem: historyProblem })}</p>}
       {!report && !problem && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {pendingPillars.map((key) => (
@@ -124,6 +85,10 @@ export function TriageDeck() {
             {report.pillars.map((pillar) => (
               <PillarCard key={pillar.pillar} pillar={pillar} />
             ))}
+          </div>
+          <div className="grid gap-3 lg:grid-cols-2">
+            <TriageRadar report={report} />
+            {history.length > 0 && <TriageTrend history={history} />}
           </div>
           <h2 className="text-sm font-semibold">{t("triage.detailsTitle")}</h2>
           <DetailPanel title={t("triage.disks")}>
@@ -222,7 +187,7 @@ function PillarCard({ pillar }: { pillar: TriagePillar }) {
     <GlassSurface variant="regular" className="wdo-card flex flex-col gap-2 p-4">
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-semibold">{pillar.pillar}</span>
-        <span className={`text-xs font-medium ${statusTone[pillar.status] ?? ""}`}>{pillar.status}</span>
+        <span className="text-xs font-medium" style={{ color: `var(--wdo-status-${pillar.status.toLowerCase()}, var(--wdo-status-unknown))` }}>{pillar.status}</span>
       </div>
       <p className="text-xs text-[var(--lg-muted)]">
         {pillar.specialist} · {pillar.coverage}
