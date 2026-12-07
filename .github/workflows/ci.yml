@@ -3,8 +3,36 @@ name: Win Dev Ops Plugin CI
 on:
   push:
     branches: [main]
+    paths:
+      - "plugin.json"
+      - ".codex-plugin/**"
+      - ".claude-plugin/**"
+      - "rules/**"
+      - "skills/**"
+      - "scripts/**"
+      - "tests/**"
+      - "assets/**"
+      - "sync-manifest.json"
+      - "CHANGELOG.md"
+      - "README.md"
+      - "README.en.md"
+      - ".github/workflows/ci.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "plugin.json"
+      - ".codex-plugin/**"
+      - ".claude-plugin/**"
+      - "rules/**"
+      - "skills/**"
+      - "scripts/**"
+      - "tests/**"
+      - "assets/**"
+      - "sync-manifest.json"
+      - "CHANGELOG.md"
+      - "README.md"
+      - "README.en.md"
+      - ".github/workflows/ci.yml"
   workflow_dispatch:
     inputs:
       run_model_routing:
@@ -12,13 +40,159 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  actions: read
+
 jobs:
+  changes:
+    name: Detect affected plugin & specialist scopes
+    runs-on: ubuntu-latest
+    outputs:
+      run_plugin: ${{ steps.filter.outputs.run_plugin }}
+      run_readme_privacy: ${{ steps.filter.outputs.run_readme_privacy }}
+      specialists: ${{ steps.filter.outputs.specialists }}
+    steps:
+      - name: Classify changed files
+        id: filter
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.event.after || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          ALL_SKILLS='["windows-storage-ops","windows-network-ops","windows-app-migrate","windows-perf-ops","windows-env-ops"]'
+
+          emit() {
+            echo "run_plugin=$1" >> "$GITHUB_OUTPUT"
+            echo "run_readme_privacy=$2" >> "$GITHUB_OUTPUT"
+            echo "specialists=$3" >> "$GITHUB_OUTPUT"
+          }
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            emit "true" "false" "$ALL_SKILLS"
+            exit 0
+          fi
+
+          compare_base=""
+          compare_head=""
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            compare_head="$HEAD_SHA"
+            if [[ "$EVENT_ACTION" == "synchronize" && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+              prev_conclusion="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${BEFORE_SHA}&per_page=1" --jq '.workflow_runs[0].conclusion // ""' 2>/dev/null || true)"
+              if [[ "$prev_conclusion" == "success" ]]; then
+                compare_base="$BEFORE_SHA"
+              else
+                compare_base="$BASE_SHA"
+              fi
+            else
+              compare_base="$BASE_SHA"
+            fi
+          elif [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" == "0000000000000000000000000000000000000000" ]]; then
+              emit "true" "false" "$ALL_SKILLS"
+              exit 0
+            fi
+            compare_base="$BEFORE_SHA"
+            compare_head="$AFTER_SHA"
+          else
+            emit "true" "false" "$ALL_SKILLS"
+            exit 0
+          fi
+
+          files_json="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${compare_base}...${compare_head}" --jq '.files | map(.filename)' 2>/dev/null || true)"
+          if [[ -z "$files_json" ]]; then
+            echo "::notice::Compare API unavailable; running full Plugin CI."
+            emit "true" "false" "$ALL_SKILLS"
+            exit 0
+          fi
+
+          file_count="$(jq 'length' <<< "$files_json")"
+          if [[ "$file_count" -ge 300 ]]; then
+            echo "::notice::Diff has >=300 files; running full Plugin CI."
+            emit "true" "false" "$ALL_SKILLS"
+            exit 0
+          fi
+
+          run_plugin="false"
+          readme_changed="false"
+          run_all_specialists="false"
+          declare -A touched_skills=()
+
+          while IFS= read -r f; do
+            [[ -z "$f" ]] && continue
+            case "$f" in
+              README.md|README.en.md)
+                readme_changed="true"
+                ;;
+              .github/workflows/ci.yml|scripts/*|tests/*|sync-manifest.json)
+                run_plugin="true"
+                run_all_specialists="true"
+                ;;
+              plugin.json|.codex-plugin/*|.claude-plugin/*|rules/*|assets/*|CHANGELOG.md|skills/win-dev-triage/*)
+                run_plugin="true"
+                ;;
+              skills/windows-storage-ops/*)
+                run_plugin="true"; touched_skills[windows-storage-ops]=1 ;;
+              skills/windows-network-ops/*)
+                run_plugin="true"; touched_skills[windows-network-ops]=1 ;;
+              skills/windows-app-migrate/*)
+                run_plugin="true"; touched_skills[windows-app-migrate]=1 ;;
+              skills/windows-perf-ops/*)
+                run_plugin="true"; touched_skills[windows-perf-ops]=1 ;;
+              skills/windows-env-ops/*)
+                run_plugin="true"; touched_skills[windows-env-ops]=1 ;;
+            esac
+          done < <(jq -r '.[]' <<< "$files_json")
+
+          if [[ "$run_all_specialists" == "true" ]]; then
+            specialists="$ALL_SKILLS"
+          elif [[ "${#touched_skills[@]}" -gt 0 ]]; then
+            specialists="$(printf '%s\n' "${!touched_skills[@]}" | sort | jq -R . | jq -sc .)"
+          else
+            specialists="[]"
+          fi
+
+          run_readme_privacy="false"
+          if [[ "$run_plugin" == "false" && "$readme_changed" == "true" ]]; then
+            run_readme_privacy="true"
+            echo "::notice::Only README files changed; running lightweight privacy check and skipping heavy runtime installs."
+          elif [[ "$run_plugin" == "false" ]]; then
+            echo "::notice::No plugin-relevant changes in latest push (previous run succeeded); skipping duplicate Plugin CI."
+          fi
+
+          emit "$run_plugin" "$run_readme_privacy" "$specialists"
+
+  readme-privacy:
+    name: Fast README privacy check
+    needs: changes
+    if: needs.changes.outputs.run_readme_privacy == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Scan installable text payloads for private paths or tokens
+        run: python tests/verify-release-privacy.py .
+
   verify-specialist:
+    needs: changes
+    if: needs.changes.outputs.specialists != '[]'
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        skill: [windows-storage-ops, windows-network-ops, windows-app-migrate, windows-perf-ops, windows-env-ops]
+        skill: ${{ fromJson(needs.changes.outputs.specialists) }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v5
@@ -39,6 +213,8 @@ jobs:
           exit $LASTEXITCODE
 
   verify-plugin:
+    needs: changes
+    if: needs.changes.outputs.run_plugin == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout repository

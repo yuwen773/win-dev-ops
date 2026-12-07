@@ -3,13 +3,126 @@ name: Win Dev Ops Desktop CI
 on:
   push:
     branches: [main]
+    paths:
+      - "desktop/**"
+      - "!desktop/README.md"
+      - "skills/**"
+      - "scripts/desktop-run.ps1"
+      - "tests/contracts/**"
+      - ".github/workflows/desktop-ci.yml"
   pull_request:
     branches: [main]
+    paths:
+      - "desktop/**"
+      - "!desktop/README.md"
+      - "skills/**"
+      - "scripts/desktop-run.ps1"
+      - "tests/contracts/**"
+      - ".github/workflows/desktop-ci.yml"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+  actions: read
+
 jobs:
+  changes:
+    name: Detect affected desktop scopes
+    runs-on: ubuntu-latest
+    outputs:
+      run_frontend: ${{ steps.filter.outputs.run_frontend }}
+      run_rust: ${{ steps.filter.outputs.run_rust }}
+    steps:
+      - name: Classify changed files
+        id: filter
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.event.after || github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          emit() {
+            echo "run_frontend=$1" >> "$GITHUB_OUTPUT"
+            echo "run_rust=$2" >> "$GITHUB_OUTPUT"
+          }
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            emit "true" "true"
+            exit 0
+          fi
+
+          compare_base=""
+          compare_head=""
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            compare_head="$HEAD_SHA"
+            if [[ "$EVENT_ACTION" == "synchronize" && -n "$BEFORE_SHA" && "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ]]; then
+              prev_conclusion="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/desktop-ci.yml/runs?head_sha=${BEFORE_SHA}&per_page=1" --jq '.workflow_runs[0].conclusion // ""' 2>/dev/null || true)"
+              if [[ "$prev_conclusion" == "success" ]]; then
+                compare_base="$BEFORE_SHA"
+              else
+                compare_base="$BASE_SHA"
+              fi
+            else
+              compare_base="$BASE_SHA"
+            fi
+          elif [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ -z "$BEFORE_SHA" || "$BEFORE_SHA" == "0000000000000000000000000000000000000000" ]]; then
+              emit "true" "true"
+              exit 0
+            fi
+            compare_base="$BEFORE_SHA"
+            compare_head="$AFTER_SHA"
+          else
+            emit "true" "true"
+            exit 0
+          fi
+
+          files_json="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${compare_base}...${compare_head}" --jq '.files | map(.filename)' 2>/dev/null || true)"
+          if [[ -z "$files_json" ]] || [[ "$(jq 'length' <<< "$files_json")" -ge 300 ]]; then
+            emit "true" "true"
+            exit 0
+          fi
+
+          run_frontend="false"
+          run_rust="false"
+
+          while IFS= read -r f; do
+            [[ -z "$f" ]] && continue
+            case "$f" in
+              .github/workflows/desktop-ci.yml)
+                run_frontend="true"
+                run_rust="true"
+                ;;
+              desktop/README.md|desktop/scripts/package-release.ps1)
+                ;;
+              desktop/src-tauri/*|skills/*|scripts/desktop-run.ps1|tests/contracts/*)
+                run_rust="true"
+                ;;
+              desktop/*)
+                run_frontend="true"
+                ;;
+            esac
+          done < <(jq -r '.[]' <<< "$files_json")
+
+          if [[ "$run_frontend" == "false" && "$run_rust" == "false" ]]; then
+            echo "::notice::No desktop code changes in latest push (previous run succeeded); skipping duplicate Desktop CI."
+          fi
+
+          emit "$run_frontend" "$run_rust"
+
   frontend:
-    name: Frontend (typecheck, tests, build)
+    name: Frontend (typecheck, tests, build, size)
+    needs: changes
+    if: needs.changes.outputs.run_frontend == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -40,8 +153,13 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Check bundle size gate
+        run: npm run check:size
+
   rust:
     name: Rust (check, tests)
+    needs: changes
+    if: needs.changes.outputs.run_rust == 'true'
     runs-on: windows-latest
     defaults:
       run:
@@ -50,19 +168,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-
-      - name: Build the frontend bundle for Tauri codegen
-        working-directory: desktop
+      - name: Prepare minimal frontendDist placeholder for Tauri codegen
+        shell: pwsh
         run: |
-          npm ci
-          npm run build
+          $distDir = Join-Path $PWD '..\dist'
+          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+          Set-Content -LiteralPath (Join-Path $distDir 'index.html') -Value '<!doctype html><html><body></body></html>' -Encoding utf8
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri -> target
 
       - name: Check the desktop crate
         run: cargo check --locked -p win-dev-ops-desktop
