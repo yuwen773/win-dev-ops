@@ -6,8 +6,38 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      run_model_routing:
+        description: "Run the API-backed model routing check"
+        type: boolean
+        default: false
 
 jobs:
+  verify-specialist:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        skill: [windows-storage-ops, windows-network-ops, windows-app-migrate, windows-perf-ops, windows-env-ops]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Verify specialist package or sandbox
+        shell: pwsh
+        env:
+          SKILL: ${{ matrix.skill }}
+        run: |
+          $folder = Join-Path $PWD "skills/$env:SKILL"
+          $builder = Join-Path $folder 'scripts/build_skill.py'
+          if (Test-Path -LiteralPath $builder) {
+            python $builder --check
+            exit $LASTEXITCODE
+          }
+          pwsh.exe -NoLogo -NoProfile -File (Join-Path $folder 'scripts/verify-skill.ps1')
+          exit $LASTEXITCODE
+
   verify-plugin:
     runs-on: windows-latest
     steps:
@@ -94,6 +124,7 @@ jobs:
         run: ./tests/verify-routing.ps1
 
       - name: Exercise Codex model routing when authorized
+        if: github.event_name == 'workflow_dispatch' && inputs.run_model_routing == true
         shell: pwsh
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}

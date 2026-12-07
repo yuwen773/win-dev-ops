@@ -1,0 +1,187 @@
+@import "tailwindcss";
+@import "../ui/primitives/styles.css";
+
+:root {
+  --wdo-canvas: #050811;
+  --wdo-status-green: #6ee7b7;
+  --wdo-status-yellow: #fcd34d;
+  --wdo-status-red: #fda4af;
+  --wdo-status-unknown: #a6b3c6;
+  --wdo-graph-grid: #697891;
+  --wdo-graph-text: #e2e8f0;
+  --wdo-graph-fill: rgba(56, 189, 248, 0.22);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--wdo-canvas);
+  color: var(--lg-foreground);
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+}
+
+.aurora-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(60rem 40rem at 12% 8%, rgba(56, 189, 248, 0.32), transparent 60%),
+    radial-gradient(50rem 36rem at 88% 12%, rgba(168, 85, 247, 0.28), transparent 62%),
+    radial-gradient(46rem 38rem at 50% 100%, rgba(16, 185, 129, 0.22), transparent 60%),
+    linear-gradient(160deg, #050811 0%, #0a1022 55%, #050811 100%);
+}
+
+html[data-theme="light"] .aurora-backdrop {
+  background:
+    radial-gradient(60rem 40rem at 10% 6%, rgba(14, 165, 233, 0.55), transparent 62%),
+    radial-gradient(52rem 38rem at 90% 10%, rgba(147, 51, 234, 0.45), transparent 64%),
+    radial-gradient(48rem 40rem at 50% 104%, rgba(16, 185, 129, 0.42), transparent 62%),
+    linear-gradient(160deg, #e6eefc 0%, #d3e0f6 55%, #e6eefc 100%);
+}
+
+html[data-theme="light"] {
+  --wdo-status-green: #065f46;
+  --wdo-status-yellow: #854500;
+  --wdo-status-red: #a41132;
+  --wdo-status-unknown: #475569;
+  --wdo-graph-grid: #718099;
+  --wdo-graph-text: #172554;
+  --wdo-graph-fill: rgba(3, 105, 161, 0.25);
+  --lg-glass: rgba(255, 255, 255, 0.52);
+  --lg-glass-active: rgba(255, 255, 255, 0.68);
+  --lg-sidebar-glass: rgba(255, 255, 255, 0.42);
+  --lg-surface: rgba(255, 255, 255, 0.6);
+  --lg-edge: rgba(255, 255, 255, 0.95);
+  --lg-drop: rgba(15, 23, 42, 0.26);
+}
+
+.wdo-card {
+  border-radius: 18px;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.1),
+    0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 18px 40px -18px rgba(2, 6, 23, 0.55);
+}
+
+html[data-theme="light"] .wdo-card {
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.95),
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 22px 44px -18px rgba(15, 23, 42, 0.38);
+}
+
+html[data-reduce-transparency="true"] {
+  --lg-blur: 0px;
+  --lg-saturate: 1;
+  --lg-glass: #1c1c1f;
+  --lg-glass-active: #2a2a2e;
+  --lg-glass-clear: #1c1c1f;
+  --lg-glass-clear-active: #2a2a2e;
+  --lg-sidebar-glass: #131313;
+  --lg-field-glass: #1c1c1f;
+  --lg-field-glass-active: #2a2a2e;
+  --lg-surface: #1c1c1f;
+}
+
+html[data-theme="light"][data-reduce-transparency="true"] {
+  --lg-glass: #ffffff;
+  --lg-glass-active: #ececf0;
+  --lg-glass-clear: #ffffff;
+  --lg-glass-clear-active: #ececf0;
+  --lg-sidebar-glass: #e3e2e1;
+  --lg-field-glass: #fcfcfc;
+  --lg-field-glass-active: #ececf0;
+  --lg-surface: #fafafc;
+}
+
+html[data-reduce-transparency="true"] .aurora-backdrop {
+  background: #050811;
+}
+
+html[data-theme="light"][data-reduce-transparency="true"] .aurora-backdrop {
+  background: #f4f6fb;
+}
+
+html[data-reduce-transparency="true"] *,
+html[data-reduce-transparency="true"] *::before,
+html[data-reduce-transparency="true"] *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Custom slim translucent scrollbars matching glass aesthetic */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+html[data-theme="light"] * {
+  scrollbar-color: rgba(15, 23, 42, 0.22) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
+}
+
+html[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.18);
+}
+
+html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.34);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Readable semantic status badges across dark & light glass themes */
+.wdo-badge-green {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--wdo-status-green);
+}
+
+.wdo-badge-yellow {
+  background: rgba(245, 158, 11, 0.18);
+  color: var(--wdo-status-yellow);
+}
+
+.wdo-badge-red {
+  background: rgba(244, 63, 94, 0.18);
+  color: var(--wdo-status-red);
+}
+
+.wdo-badge-unknown {
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--wdo-status-unknown);
+}
+
+.wdo-chip {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme="light"] .wdo-chip {
+  background: rgba(15, 23, 42, 0.05);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+}

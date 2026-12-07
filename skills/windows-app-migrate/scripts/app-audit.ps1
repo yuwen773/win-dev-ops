@@ -257,6 +257,7 @@ if (-not $SkipRegistryScan) {
     if (-not $isFlatInstall) { $searchTargets.Add($srcNorm) }
     foreach ($pat in ($searchTargets | Select-Object -Unique)) {
         $rawOut = @(& reg.exe query 'HKCU\Software\Classes' /s /f $pat /d 2>$null)
+        $global:LASTEXITCODE = 0
         foreach ($line in $rawOut) {
             if ($line -match '^HKEY_') { $classHits += $line.Trim() }
         }
@@ -292,6 +293,7 @@ if (-not $SkipRegistryScan) {
 
     # Win11 Sparse Appx Packages
     $extHits = @(& reg.exe query 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModel\StateRepository\Cache\PackageExternalLocation' /s /f $srcNorm /d 2>$null)
+    $global:LASTEXITCODE = 0
     $extPaths = @($extHits | Where-Object { $_ -match '^\s+Path\s+REG_SZ\s+(.+)$' } | ForEach-Object { $Matches[1].Trim() })
     foreach ($ep in $extPaths) {
         if (-not $isFlatInstall -or ($attributedDirs | Where-Object { $ep -match "(?i)^${escapedSrc}\\$([regex]::Escape($_.Name))(\\|$)" })) {
@@ -387,3 +389,5 @@ if ($JsonOut) {
     Write-Utf8NoBom -Path $JsonOut -Text ($report | ConvertTo-Json -Depth 5)
     Write-Host "[SAVED] JSON report written to: $JsonOut" -ForegroundColor Green
 }
+
+exit 0

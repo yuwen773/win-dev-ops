@@ -27,7 +27,7 @@ if (-not $LocalParentDir) {
     $LocalParentDir = Split-Path -Path $repoRoot -Parent
 }
 
-$payloadItems = @('SKILL.md', 'scripts', 'references')
+$payloadItems = @('SKILL.md', 'scripts', 'references', 'examples', 'tests')
 $skillsDir = Join-Path $repoRoot 'skills'
 
 function Get-TreeHashMap([string]$RootDir) {
@@ -37,12 +37,13 @@ function Get-TreeHashMap([string]$RootDir) {
         if (Test-Path -LiteralPath $full -PathType Leaf) {
             $map[$p] = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
         } elseif (Test-Path -LiteralPath $full -PathType Container) {
-            $files = @(Get-ChildItem -LiteralPath $full -Recurse -File | Where-Object {
-                $_.FullName -notmatch '\\__pycache__\\' -and $_.Extension -notin @('.pyc', '.pyo')
-            } | Sort-Object FullName)
-            foreach ($f in $files) {
-                $rel = $f.FullName.Substring($RootDir.Length + 1).Replace('\', '/')
-                $map[$rel] = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
+            # Use provider-relative names, including when the root was opened through an 8.3 alias.
+            $files = @(Get-ChildItem -LiteralPath $full -Recurse -File -Name | Where-Object {
+                $_ -notmatch '(?:^|[\\/])__pycache__[\\/]' -and [IO.Path]::GetExtension($_) -notin @('.pyc', '.pyo')
+            } | Sort-Object)
+            foreach ($file in $files) {
+                $rel = $p + '/' + $file.Replace('\', '/')
+                $map[$rel] = (Get-FileHash -LiteralPath (Join-Path $full $file) -Algorithm SHA256).Hash
             }
         }
     }
@@ -52,7 +53,7 @@ function Get-TreeHashMap([string]$RootDir) {
 function Copy-SkillPayload([string]$Source, [string]$Destination) {
     $null = New-Item -ItemType Directory -Path $Destination -Force
     Copy-Item -LiteralPath (Join-Path $Source 'SKILL.md') -Destination $Destination -Force
-    foreach ($sub in @('scripts', 'references')) {
+    foreach ($sub in ($payloadItems | Where-Object { $_ -ne 'SKILL.md' })) {
         $subSrc = Join-Path $Source $sub
         if (Test-Path -LiteralPath $subSrc) {
             $subDst = Join-Path $Destination $sub
@@ -69,8 +70,11 @@ function Update-SuitePayload([string]$Payload, [string]$Name) {
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply the suite patch to $Name" }
     }
 
-    if ($Name -in @('windows-env-ops', 'windows-network-ops', 'windows-perf-ops', 'windows-storage-ops')) {
+    if ($Name -in @('windows-app-migrate', 'windows-env-ops', 'windows-network-ops', 'windows-perf-ops', 'windows-storage-ops')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'plan-journal.ps1') -Destination (Join-Path $Payload 'scripts/plan-journal.ps1')
+    }
+    if ($Name -in @('windows-perf-ops', 'windows-storage-ops')) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'desktop-run.ps1') -Destination (Join-Path $Payload 'scripts/desktop-run.ps1')
     }
     $legacy = '\bpowershell(?:\.exe)?(?= -NoProfile)|(?<=Start-Process )powershell\.exe(?= -Verb RunAs)|(?<=-FilePath ")powershell\.exe(?=" -Verb RunAs)'
     foreach ($file in Get-ChildItem -LiteralPath $Payload -Recurse -File -Include '*.ps1', '*.md') {
@@ -155,7 +159,7 @@ try {
             $driftCount++
         } else {
             $count = (Get-TreeHashMap $payload).Count
-            Write-Host "[MATCH] $name @ $tag ($count adapted payload files SHA256 verified)" -ForegroundColor Green
+            Write-Host "[MATCH] $name @ $tag ($commit, $count adapted payload files SHA256 verified)" -ForegroundColor Green
         }
     }
     if ($driftCount -gt 0) { throw "Sync verification failed for $driftCount specialist(s)." }

@@ -4,14 +4,14 @@
     "name": "yuwen773"
   },
   "metadata": {
-    "description": "All-in-one evidence-first Windows 10/11 developer workstation operations suite (Storage, Network/TUN, App Boxing, Performance/Power, Environment/PATH + 15-second 5-pillar read-only triage).",
+    "description": "All-in-one evidence-first Windows 10/11 developer workstation operations suite (Storage, Network/TUN, App Boxing, Performance/Power, Environment/PATH + 5-pillar read-only triage).",
     "version": "1.0.1"
   },
   "plugins": [
     {
       "name": "win-dev-ops",
       "source": "./",
-      "description": "Complete 6-skill Windows 10/11 developer workstation ops bundle: 15-sec read-only triage dashboard + 5 reversible specialists with Dry-Run, single UAC, and LIFO undo.",
+      "description": "Complete 6-skill Windows 10/11 developer workstation ops bundle: read-only triage dashboard + 5 specialists with Dry-Run, single UAC, and LIFO undo for supported operations. Permanent deletion requires separate confirmation.",
       "version": "1.0.1",
       "license": "MIT",
       "keywords": [

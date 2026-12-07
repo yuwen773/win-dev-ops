@@ -2,10 +2,10 @@
   "name": "win-dev-ops",
   "displayName": "Win Dev Ops Suite",
   "version": "1.0.1",
-  "description": "All-in-one evidence-first Windows 10/11 developer workstation operations plugin: 15-second 5-pillar read-only triage plus 5 reversible specialists for Storage, Network/TUN, App Boxing, Performance/Power, and Environment/PATH.",
+  "description": "All-in-one evidence-first Windows 10/11 developer workstation operations plugin: 5-pillar read-only triage plus 5 specialists for Storage, Network/TUN, App Boxing, Performance/Power, and Environment/PATH.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Run a 15-second read-only 5-pillar health check on my Windows dev workstation and tell me what to fix first",
+    "Run a read-only 5-pillar health check on my Windows dev workstation and tell me what to fix first",
     "Audit my Windows PATH shadowing, Microsoft Store stubs, GBK encoding, and developer switches without changing anything",
     "Check my C drive space, Ghost RAM / Non-Paged Pool, AC power mode, and proxy/DNS planes read-only"
   ]

@@ -10,7 +10,9 @@ param(
     [string]$EthernetName = "",
     [string]$WlanName = "",
     [string]$DomesticDownloadUrl = "https://dldir1v6.qq.com/weixin/Windows/WeChatSetup.exe",
-    [int]$ParallelStreams = 4
+    [int]$ParallelStreams = 4,
+    [string]$OutJson,
+    [switch]$SnapshotOnly
 )
 
 $ErrorActionPreference = "Continue"
@@ -49,13 +51,17 @@ $winHttp = @(Invoke-NativeOemText -FilePath 'netsh.exe' -ArgumentList @('winhttp
 Log ("Plane 3 (WinHTTP): " + ($winHttp -replace "\s+", " ").Trim())
 
 Log "Plane 4 (Env Proxy Vars):"
+$proxyVariables = [ordered]@{}
 foreach ($scope in @("User", "Machine")) {
     $hits = @()
+    $names = @()
     foreach ($k in @("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")) {
         $v = [Environment]::GetEnvironmentVariable($k, $scope)
-        if ($v) { $hits += "$k=$v" }
+        if ($v) { $hits += "$k=$v"; $names += $k.ToUpperInvariant() }
     }
-    Log ("  [$scope]: " + $(if ($hits.Count -gt 0) { $hits -join " ; " } else { "(none)" }))
+    $proxyVariables[$scope] = @($names | Sort-Object -Unique)
+    $logged = if ($SnapshotOnly) { @($proxyVariables[$scope]) } else { $hits }
+    Log ("  [$scope]: " + $(if ($logged.Count -gt 0) { $logged -join " ; " } else { "(none)" }))
 }
 
 $procs = @(Get-Process | Where-Object { $_.ProcessName -match "neko|sing|clash|mihomo|v2ray|xray|flclash|hiddify" } | Select-Object Id, ProcessName)
@@ -95,6 +101,7 @@ if ($wlanName) {
 Log "--- netsh wlan show interfaces ---"
 Log ((Invoke-NativeOemText -FilePath 'netsh.exe' -ArgumentList @('wlan', 'show', 'interfaces')) | Out-String)
 
+$wifiScanText = $null
 if (-not $SkipWifiScan) {
     $wlanCode = @"
 using System;
@@ -186,11 +193,30 @@ public class NetOpsWlan {
     try {
         if (-not ("NetOpsWlan" -as [type])) { Add-Type -TypeDefinition $wlanCode }
         Log "--- Native WlanScan BSS IE (Width + 802.11k/v/r) ---"
-        Log ([NetOpsWlan]::Scan())
+        $wifiScanText = [NetOpsWlan]::Scan()
+        Log $wifiScanText
     } catch {
         Log "[WARN] Native WlanScan failed: $($_.Exception.Message)"
     }
 }
+
+if ($OutJson) {
+    $profilesRoot = Join-Path $env:LOCALAPPDATA 'windows-network-ops\profiles'
+    $profiles = @(Get-ChildItem -LiteralPath $profilesRoot -Filter '*.json' -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty BaseName)
+    $report = [ordered]@{
+        schema_version = 1
+        captured_at = [DateTime]::UtcNow.ToString('o')
+        tun_adapters = @($tunUp | Select-Object Name, InterfaceDescription, Status)
+        wininet = [ordered]@{ enabled = if ($null -eq $winInet) { $null } else { [bool]$winInet.ProxyEnable }; proxy_configured = [bool]$winInet.ProxyServer; pac_configured = [bool]$winInet.AutoConfigURL }
+        winhttp = ($winHttp -replace '(?i)([^\s;/]+):([^\s@;/]+)@', '[redacted]@')
+        proxy_variables = $proxyVariables
+        adapters = @($upNics | Select-Object Name, InterfaceDescription, Status, LinkSpeed)
+        wifi_scan = $wifiScanText
+        profiles = $profiles
+    }
+    [IO.File]::WriteAllText($OutJson, ($report | ConvertTo-Json -Depth 7), [Text.UTF8Encoding]::new($false))
+}
+if ($SnapshotOnly) { return }
 
 # 2. Split-Routing, Fake-IP & DNS Leak Check
 Log "`n=== [2/5] Split-Routing, Fake-IP & DNS Leak Check ==="

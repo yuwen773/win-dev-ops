@@ -1,0 +1,144 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Workstation triage v2",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 2
+    },
+    "tool": {
+      "const": "win-dev-triage"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "elapsed_seconds": {
+      "type": "number",
+      "minimum": 0
+    },
+    "budget_seconds": {
+      "type": "number",
+      "minimum": 0
+    },
+    "read_only": {
+      "const": true
+    },
+    "coverage_summary": {
+      "type": "object",
+      "properties": {
+        "measured": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "partial": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "unavailable": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "const": 5
+        }
+      },
+      "required": [
+        "measured",
+        "partial",
+        "unavailable",
+        "skipped",
+        "total"
+      ]
+    },
+    "pillars": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "pillar": {
+            "enum": [
+              "Storage",
+              "Network",
+              "Apps",
+              "Performance",
+              "Environment"
+            ]
+          },
+          "specialist": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "enum": [
+              "GREEN",
+              "YELLOW",
+              "RED",
+              "UNKNOWN",
+              "SKIP",
+              "SKIPPED"
+            ]
+          },
+          "coverage": {
+            "enum": [
+              "measured",
+              "partial",
+              "unavailable",
+              "skipped"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "pillar",
+          "specialist",
+          "status",
+          "coverage",
+          "reason",
+          "summary"
+        ]
+      },
+      "minItems": 5,
+      "maxItems": 5
+    },
+    "recommended_specialists": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "details": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema_version",
+    "tool",
+    "version",
+    "timestamp",
+    "elapsed_seconds",
+    "budget_seconds",
+    "read_only",
+    "coverage_summary",
+    "pillars",
+    "recommended_specialists",
+    "details"
+  ]
+}

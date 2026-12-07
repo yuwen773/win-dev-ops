@@ -6,7 +6,7 @@
 
 # Win Dev Ops Suite | All-in-One Windows 10/11 Developer Workstation Plugin
 
-> *"One install for all 5 Windows developer workstation pillars — Storage, Network/TUN, App Boxing, Performance/Power, and Environment/PATH — fronted by a 10-second zero-admin read-only triage dashboard and lean shared safety rules. Native support for Antigravity, OpenAI Codex, Claude Code, and skills.sh."*
+> *"One install for all 5 Windows developer workstation pillars — Storage, Network/TUN, App Boxing, Performance/Power, and Environment/PATH — fronted by a zero-admin read-only triage dashboard (25-second default probe budget) and lean shared safety rules. Native support for Antigravity, OpenAI Codex, Claude Code, and skills.sh."*
 
 [![Plugin Suite](https://img.shields.io/badge/Plugin%20Suite-win--dev--ops-0ea5e9)](plugin.json)
 [![skills.sh](https://skills.sh/b/yuwen773/win-dev-ops)](https://skills.sh/yuwen773/win-dev-ops)
@@ -21,13 +21,15 @@
 
 <img src="assets/demo.gif" alt="win-dev-ops read-only triage and Java recovery" width="100%" />
 <sub>
-<b>10-second preview</b> · Read-only triage flags memory pressure. A workstation case shows Java recovering from a failed launch to Corretto 21 LTS.<br/>
+<b>Demo</b> · The triage scorecard uses synthetic data. The toolchain case shows Java recovering from a failed launch to Corretto 21 LTS.<br/>
 🎬 <a href="https://github.com/yuwen773/win-dev-ops/releases/download/v1.0.0/win-dev-ops-promo.mp4">Full five-act MP4 (28 seconds, 720p / 30 fps)</a> · Generated from the <a href="demo/promo/index.html">HTML stage</a> and <a href="demo/promo/record_promo.py">export script</a>.
 </sub>
 
 ---
 
 ## What's Inside (1 Triage Dispatcher + 5 Specialists + Lean `rules/AGENTS.md`)
+
+Supported moves and configuration changes can be rolled back. Permanent deletion is irreversible and requires separate confirmation.
 
 | Skill | Role | Canonical Source Repo (Tag-Pinned) | Key Capability |
 |---|---|---|---|

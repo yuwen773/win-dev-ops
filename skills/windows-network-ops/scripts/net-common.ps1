@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 # Windows Network Ops - Shared Deterministic Primitives
 # PowerShell 5.1 compatible, zero hardcoded adapter names or locales.
 # ============================================================
@@ -319,4 +319,37 @@ function Invoke-ParallelCurlDownload {
         Seconds    = [math]::Round($sec, 2)
         Mbps       = $mbps
     }
+}
+
+function New-NetworkElevationLauncher {
+    param([string]$Directory, [string]$ScriptPath, [hashtable]$Arguments)
+    $stem = 'run_network_admin_' + [guid]::NewGuid().ToString('N')
+    $runner = Join-Path $Directory "$stem.run.ps1"
+    $launcher = Join-Path $Directory "$stem.ps1"
+    $command = Join-Path $Directory "$stem.cmd"
+    $config = ConvertTo-Json -InputObject $Arguments -Compress
+    $runnerLines = @(
+        '#requires -Version 7.0'
+        '$ErrorActionPreference = "Stop"'
+        ('$arguments = {0} | ConvertFrom-Json -AsHashtable' -f ("'" + $config.Replace("'", "''") + "'"))
+        ('$scriptPath = {0}' -f ("'" + $ScriptPath.Replace("'", "''") + "'"))
+        '& $scriptPath @arguments'
+        'exit $LASTEXITCODE'
+    )
+    $launchLines = @(
+        '#requires -Version 7.0'
+        '$ErrorActionPreference = "Stop"'
+        ('$runner = Join-Path $PSScriptRoot "{0}.run.ps1"' -f $stem)
+        '$argsText = ''-NoLogo -NoProfile -ExecutionPolicy Bypass -File "{0}"'' -f $runner'
+        '$child = Start-Process -FilePath (Join-Path $PSHOME "pwsh.exe") -Verb RunAs -ArgumentList $argsText -Wait -PassThru'
+        'exit $child.ExitCode'
+    )
+    [IO.File]::WriteAllLines($runner, $runnerLines, $script:Utf8NoBom)
+    [IO.File]::WriteAllLines($launcher, $launchLines, $script:Utf8NoBom)
+    [IO.File]::WriteAllLines($command, @(
+        '@echo off'
+        'pwsh.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dpn0.ps1"'
+        'exit /b %ERRORLEVEL%'
+    ), [Text.Encoding]::ASCII)
+    return $command
 }

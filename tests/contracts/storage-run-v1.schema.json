@@ -1,0 +1,274 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Storage run manifest v1",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "domain": {
+      "const": "storage"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{32})?$"
+    },
+    "preview_id": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{32})?$"
+    },
+    "plan_sha256": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{64})?$"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "status": {
+      "enum": [
+        "RUNNING",
+        "SUCCEEDED",
+        "REJECTED",
+        "CANCELLED",
+        "PARTIAL",
+        "FAILED",
+        "INTERRUPTED"
+      ]
+    },
+    "reason_code": {
+      "type": "string",
+      "pattern": "^[A-Z_]*$"
+    },
+    "phases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "enum": [
+              "user",
+              "admin"
+            ]
+          },
+          "status": {
+            "enum": [
+              "NOT_RUN",
+              "RUNNING",
+              "SUCCEEDED",
+              "REJECTED",
+              "CANCELLED",
+              "PARTIAL",
+              "FAILED",
+              "INTERRUPTED"
+            ]
+          }
+        },
+        "required": [
+          "scope",
+          "status"
+        ]
+      },
+      "minItems": 1,
+      "maxItems": 2
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/step"
+      }
+    },
+    "rollback": {
+      "type": "object",
+      "properties": {
+        "availability": {
+          "enum": [
+            "full",
+            "partial",
+            "none",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "availability"
+      ]
+    },
+    "quarantine_items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/quarantine"
+      }
+    },
+    "summary": {
+      "type": "object",
+      "properties": {
+        "quarantined_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "purged_item_bytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "quarantined_bytes",
+        "purged_item_bytes"
+      ]
+    },
+    "approval": {
+      "type": "object",
+      "properties": {
+        "preview_id": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{32})?$"
+        },
+        "plan_sha256": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{64})?$"
+        },
+        "permanent_confirmed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "preview_id",
+        "plan_sha256",
+        "permanent_confirmed"
+      ]
+    },
+    "undo_status": {
+      "enum": [
+        "SUCCEEDED",
+        "NEEDS_ATTENTION"
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "domain",
+    "run_id",
+    "preview_id",
+    "plan_sha256",
+    "created_at",
+    "status",
+    "reason_code",
+    "phases",
+    "steps",
+    "rollback",
+    "quarantine_items",
+    "summary"
+  ],
+  "definitions": {
+    "step": {
+      "type": "object",
+      "properties": {
+        "step_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "type": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope": {
+          "enum": [
+            "user",
+            "admin"
+          ]
+        },
+        "status": {
+          "enum": [
+            "NOT_RUN",
+            "PREPARED",
+            "APPLIED",
+            "FAILED",
+            "IRREVERSIBLE_STARTED",
+            "IRREVERSIBLE",
+            "UNDO_PREPARED",
+            "UNDONE",
+            "UNDO_CONFLICT"
+          ]
+        },
+        "reversible": {
+          "type": "boolean"
+        },
+        "target": {
+          "type": "string"
+        },
+        "undo_ref": {
+          "type": "string",
+          "pattern": "^undo/step-[0-9]{4}\\.json$"
+        },
+        "reason_code": {
+          "type": "string",
+          "pattern": "^[A-Z_]*$"
+        },
+        "undo_reason_code": {
+          "type": "string",
+          "pattern": "^[A-Z_]*$"
+        }
+      },
+      "required": [
+        "step_id",
+        "type",
+        "scope",
+        "status",
+        "reversible"
+      ]
+    },
+    "quarantine": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{32})?$"
+        },
+        "step_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "size_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "eligible_for_purge_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "state": {
+          "enum": [
+            "prepared",
+            "held",
+            "not_applied",
+            "restored",
+            "purged"
+          ]
+        },
+        "original_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "quarantine_path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^(?:[0-9a-f]{64})?$"
+        }
+      },
+      "required": [
+        "id",
+        "step_id",
+        "size_bytes",
+        "eligible_for_purge_at",
+        "state",
+        "original_path",
+        "quarantine_path",
+        "sha256"
+      ]
+    }
+  }
+}

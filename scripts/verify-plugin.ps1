@@ -27,8 +27,13 @@ $manifests = @(
     @{ path = 'plugin.json';                     label = 'Antigravity plugin.json';         req = @('name', 'displayName', 'description', 'logo', 'suggestedPrompts') },
     @{ path = '.codex-plugin\plugin.json';       label = 'Codex .codex-plugin/plugin.json'; req = @('name', 'version', 'description', 'skills', 'interface') },
     @{ path = '.claude-plugin\plugin.json';      label = 'Claude .claude-plugin/plugin.json'; req = @('name', 'version', 'description', 'skills') },
-    @{ path = '.claude-plugin\marketplace.json'; label = 'Claude marketplace.json';         req = @('name', 'owner', 'plugins') }
+    @{ path = '.claude-plugin\marketplace.json'; label = 'Claude marketplace.json';         req = @('name', 'owner', 'metadata', 'plugins') },
+    @{ path = 'sync-manifest.json';             label = 'Skill sync manifest';              req = @('suite', 'version', 'specialists') }
 )
+$changelog = Get-Content -LiteralPath (Join-Path $repoRoot 'CHANGELOG.md') -Raw
+$release = [regex]::Match($changelog, '(?m)^## \[(\d+\.\d+\.\d+)\](?:\s|$)')
+if (-not $release.Success) { Fail 'CHANGELOG.md has no versioned release heading' }
+$releaseVersion = $release.Groups[1].Value
 foreach ($m in $manifests) {
     $full = Join-Path $repoRoot $m.path
     if (-not (Test-Path -LiteralPath $full)) {
@@ -38,8 +43,13 @@ foreach ($m in $manifests) {
     try {
         $obj = ([System.IO.File]::ReadAllText($full, [System.Text.Encoding]::UTF8) | ConvertFrom-Json)
         $missing = @($m.req | Where-Object { $null -eq $obj.$_ })
+        $versions = if ($m.path -eq '.claude-plugin\marketplace.json') {
+            @($obj.metadata.version) + @($obj.plugins.version)
+        } else { @($obj.version) }
         if ($missing.Count -gt 0) {
             Fail "$($m.label) missing fields: $($missing -join ', ')"
+        } elseif (@($versions | Where-Object { [string]::IsNullOrWhiteSpace($_) -or $_ -cne $releaseVersion }).Count -gt 0) {
+            Fail "$($m.label) version must match CHANGELOG.md ($releaseVersion)"
         } else {
             Pass "$($m.label) valid"
         }
@@ -87,6 +97,14 @@ foreach ($sk in $expectedSkills) {
         Fail "Frontmatter failed for $sk : $($out -join ' ')"
     } else {
         Pass "Frontmatter OK: skills/$sk/SKILL.md"
+    }
+    $skillRoot = Split-Path -Parent $skMd
+    $markdown = Get-Content -LiteralPath $skMd -Raw
+    foreach ($link in [regex]::Matches($markdown, '\]\(<?([^\s)>]+)>?(?:\s+"[^"]*")?\)')) {
+        $reference = ($link.Groups[1].Value -split '[?#]', 2)[0]
+        if (-not $reference -or $reference -match '^(?:[a-z][a-z0-9+.-]*:|//)') { continue }
+        $target = Join-Path $skillRoot ([uri]::UnescapeDataString($reference))
+        if (-not (Test-Path -LiteralPath $target)) { Fail "Missing relative link in skills/$sk/SKILL.md: $reference" }
     }
 }
 
@@ -141,6 +159,13 @@ try {
     Pass 'Audit-to-plan generation, Dry-Run and parameter-safety checks'
 } catch {
     Fail "Audit-to-plan regression: $($_.Exception.Message)"
+}
+
+try {
+    & (Join-Path $repoRoot 'tests/verify-release-operation-guards.ps1')
+    Pass 'Storage deletion and Network launcher guards'
+} catch {
+    Fail "Storage deletion or Network launcher guard: $($_.Exception.Message)"
 }
 
 # 9. Live read-only workstation-triage.ps1 smoke test

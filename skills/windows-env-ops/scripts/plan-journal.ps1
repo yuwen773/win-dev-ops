@@ -1,6 +1,6 @@
 #requires -Version 7.0
 
-function Write-AtomicPlanText([string]$Path, [string]$Text) {
+function Write-AtomicPlanText([string]$Path, [string]$Text, [switch]$NoClobber) {
     $Path = [IO.Path]::GetFullPath($Path)
     $temporaryPath = $Path + '.' + [guid]::NewGuid().ToString('N') + '.tmp'
     try {
@@ -12,9 +12,31 @@ function Write-AtomicPlanText([string]$Path, [string]$Text) {
         } finally {
             $stream.Dispose()
         }
-        [IO.File]::Move($temporaryPath, $Path, $true)
+        [IO.File]::Move($temporaryPath, $Path, -not $NoClobber)
     } finally {
         [IO.File]::Delete($temporaryPath)
+    }
+}
+
+function Write-AtomicPlanJson([string]$Path, $Value, [switch]$NoClobber) {
+    Write-AtomicPlanText -Path $Path -Text (ConvertTo-Json -InputObject $Value -Depth 32) -NoClobber:$NoClobber
+}
+
+function Get-PlanRunOutcome($Phases, $Steps) {
+    $applied = @($Steps | Where-Object status -in @('APPLIED', 'IRREVERSIBLE')).Count
+    if (@($Phases | Where-Object status -eq 'CANCELLED').Count) {
+        return $(if ($applied) { 'PARTIAL' } else { 'CANCELLED' })
+    }
+    if (@($Phases | Where-Object status -eq 'INTERRUPTED').Count) { return 'INTERRUPTED' }
+    if (@($Phases | Where-Object status -ne 'SUCCEEDED').Count -eq 0) { return 'SUCCEEDED' }
+    return $(if ($applied) { 'PARTIAL' } else { 'FAILED' })
+}
+
+function Get-PlanUndoOrder($Steps) {
+    for ($i = $Steps.Count - 1; $i -ge 0; $i--) {
+        if ($Steps[$i].reversible -and $Steps[$i].status -in @('APPLIED', 'UNDO_CONFLICT', 'UNDO_PREPARED')) {
+            $i
+        }
     }
 }
 

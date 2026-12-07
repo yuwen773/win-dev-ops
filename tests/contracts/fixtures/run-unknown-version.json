@@ -1,0 +1,62 @@
+{
+  "schema_version": 99,
+  "domain": "storage",
+  "run_id": "0123456789abcdef0123456789abcdef",
+  "preview_id": "0123456789abcdef0123456789abcdef",
+  "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "created_at": "2026-12-06T09:00:00+00:00",
+  "status": "PARTIAL",
+  "reason_code": "UAC_CANCELLED",
+  "phases": [
+    {
+      "scope": "user",
+      "status": "SUCCEEDED"
+    },
+    {
+      "scope": "admin",
+      "status": "CANCELLED"
+    }
+  ],
+  "steps": [
+    {
+      "step_id": "1",
+      "type": "remove_file",
+      "scope": "user",
+      "status": "APPLIED",
+      "reversible": true,
+      "target": "C:\\Users\\Example\\Documents\\sample.txt",
+      "undo_ref": "undo/step-0001.json"
+    },
+    {
+      "step_id": "2",
+      "type": "admin_action_fixture",
+      "scope": "admin",
+      "status": "NOT_RUN",
+      "reversible": true
+    }
+  ],
+  "rollback": {
+    "availability": "full"
+  },
+  "quarantine_items": [
+    {
+      "id": "fedcba9876543210fedcba9876543210",
+      "step_id": "1",
+      "size_bytes": 12,
+      "eligible_for_purge_at": "2026-12-13T09:00:00+00:00",
+      "state": "held",
+      "original_path": "C:\\Users\\Example\\Documents\\sample.txt",
+      "quarantine_path": "C:\\Users\\Example\\Documents\\.win-dev-ops-quarantine-fedcba9876543210fedcba9876543210",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "summary": {
+    "quarantined_bytes": 12,
+    "purged_item_bytes": 0
+  },
+  "approval": {
+    "preview_id": "0123456789abcdef0123456789abcdef",
+    "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "permanent_confirmed": false
+  }
+}

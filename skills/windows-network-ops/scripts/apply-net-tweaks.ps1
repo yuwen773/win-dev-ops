@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 # Windows Network Ops - Authorized, Logged & Reversible Tuner
 # Default: Dry-Run preview (modifies nothing).
 # Use -Execute -ConfirmedByUser to apply with auto-generated undo script.
@@ -46,6 +46,9 @@ if ($ClearProxyEnv -and -not $Elevated) {
     $userProxyResult = Clear-UserProxyEnvVars -Execute:$Execute
 }
 
+if ($Execute -and $Elevated -and -not $isAdmin) {
+    throw 'The generated network launcher requires an elevated PowerShell process.'
+}
 if ($Execute -and $needsAdmin -and -not $isAdmin) {
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
     $seedUndo = @(
@@ -58,17 +61,15 @@ if ($Execute -and $needsAdmin -and -not $isAdmin) {
     }
     [System.IO.File]::WriteAllText($undoFile, ($seedUndo -join "`r`n") + "`r`n", $script:Utf8NoBom)
 
-    $argList = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$scriptPath`"", "-Execute", "-ConfirmedByUser", "-Elevated", "-PreUndoFile", "`"$undoFile`"")
-    if ($ethName)      { $argList += @("-EthernetName", "`"$ethName`"") }
-    if ($wlanName)     { $argList += @("-WlanName", "`"$wlanName`"") }
-    if ($SetDns)       { $argList += @("-SetDns", "`"$SetDns`"") }
-    if ($TuneEthernet) { $argList += "-TuneEthernet" }
-    if ($Prefer5GHz)   { $argList += "-Prefer5GHz" }
-
-    Write-Host "Requesting Administrator privileges (UAC) for NIC/DNS tweaks..." -ForegroundColor Cyan
-    Start-Process -FilePath "pwsh.exe" -Verb RunAs -ArgumentList ($argList -join " ") -Wait
-    if (Test-Path $latestLog) { Get-Content -Path $latestLog -Encoding UTF8 | Write-Host }
-    exit 0
+    $adminArguments = @{
+        Execute = $true; ConfirmedByUser = $true; Elevated = $true; PreUndoFile = $undoFile
+        EthernetName = $ethName; WlanName = $wlanName
+        SetDns = $SetDns; TuneEthernet = [bool]$TuneEthernet; Prefer5GHz = [bool]$Prefer5GHz
+    }
+    $launcher = New-NetworkElevationLauncher -Directory $logDir -ScriptPath $scriptPath -Arguments $adminArguments
+    Write-Host "Administrator phase pending. Open this launcher to authorize one UAC prompt: $launcher"
+    Write-Host "The rollback script for any completed current-user changes is $undoFile"
+    exit 3
 }
 
 Initialize-NetLogFile -LogFile $logFile

@@ -2,6 +2,13 @@
 
 All notable changes to the `win-dev-ops` plugin suite will be documented in this file.
 
+## [Unreleased]
+
+- Include examples and test fixtures in the tag-pinned payload, check skill links and release metadata, and validate specialist packaging and routing in CI (#2, #3, #5, #8).
+- Score all fixed drives, scan first-level data-drive folders, and read WinHTTP and AC sleep settings without depending on localized command output (#6).
+- Reject protected Storage deletion paths in preview and execution. Produce an interactive Network administrator launcher with an explicit pending state (#4, #7).
+- Use synthetic data in the checked-in triage replay and keep live captures in a temporary directory by default (#9).
+
 ## [1.0.1] - 2026-12-06
 
 - Triage schema v2: every pillar now reports `coverage` (`measured`/`partial`/`unavailable`/`skipped`) and a `reason`, the scorecard prints a coverage line, and the environment sub-audit starts concurrently inside a configurable `-BudgetSeconds` window (default 25s) instead of consuming the leftover budget. The verification gate now rejects an incomplete scorecard unless `-MinMeasuredPillars` is relaxed.

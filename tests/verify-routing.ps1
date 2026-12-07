@@ -7,8 +7,14 @@ $skills = @(Get-ChildItem -LiteralPath (Join-Path $repo 'skills') -Directory | S
 $cases = @($fixture.routing_cases)
 if ($fixture.plugin -ne 'win-dev-ops' -or $cases.Count -lt $skills.Count) { throw 'Routing fixture is incomplete.' }
 foreach ($case in $cases) {
-    if ($case.expected_skill -notin $skills -or [string]::IsNullOrWhiteSpace($case.prompt)) {
-        throw 'Routing fixtures must have a prompt and name a bundled skill.'
+    if ($case.expected_skill -notin $skills -or [string]::IsNullOrWhiteSpace($case.prompt) -or
+        [string]::IsNullOrWhiteSpace($case.trigger)) {
+        throw 'Routing fixtures must have a prompt, a trigger and a bundled skill.'
+    }
+    $frontmatter = (Get-Content -LiteralPath (Join-Path $repo "skills/$($case.expected_skill)/SKILL.md") -Raw) -split '(?m)^---\s*$', 3
+    $trigger = [regex]::Escape($case.trigger)
+    if ($frontmatter.Count -lt 3 -or $frontmatter[1] -notmatch $trigger -or $case.prompt -notmatch $trigger) {
+        throw "Routing fixture trigger '$($case.trigger)' must appear in its prompt and in the expected skill frontmatter."
     }
 }
 foreach ($skill in $skills) {

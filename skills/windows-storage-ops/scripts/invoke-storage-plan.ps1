@@ -7,8 +7,14 @@
     - Records full Start-Transcript log + JSON summary + auto-generated undo_<ts>.ps1 rollback script.
     - Uses safe-fs.ps1 atomic primitives and rstrtmgr.dll lock diagnostics on any access failure.
 #>
+[CmdletBinding(DefaultParameterSetName = 'Legacy')]
 param(
-    [Parameter(Mandatory = $true)][string]$PlanPath,
+    [Parameter(Mandatory, Position = 0, ParameterSetName = 'Legacy')]
+    [Parameter(Mandatory, ParameterSetName = 'Preview')][string]$PlanPath,
+    [Parameter(Mandatory, ParameterSetName = 'Apply')][string]$PreviewId,
+    [Parameter(ParameterSetName = 'Apply')][string]$PlanSha256,
+    [Parameter(Mandatory, ParameterSetName = 'Preview')]
+    [Parameter(Mandatory, ParameterSetName = 'Apply')][string]$OutJson,
     [switch]$Execute,
     [switch]$ConfirmedByUser,
     [switch]$ConfirmPermanentDeletion,
@@ -18,6 +24,14 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot "safe-fs.ps1")
 . (Join-Path $PSScriptRoot "plan-journal.ps1")
+if ($PSCmdlet.ParameterSetName -ne 'Legacy') {
+    . (Join-Path $PSScriptRoot 'storage-contract.ps1')
+    if ($PSCmdlet.ParameterSetName -eq 'Preview') {
+        exit (Invoke-StoragePreview -PlanPath $PlanPath -LogDir $LogDir -OutJson $OutJson -Execute:$Execute)
+    }
+    exit (Invoke-StorageApprovedPlan -PreviewId $PreviewId -PlanSha256 $PlanSha256 -LogDir $LogDir -OutJson $OutJson `
+        -Execute:$Execute -ConfirmedByUser:$ConfirmedByUser -ConfirmPermanentDeletion:$ConfirmPermanentDeletion)
+}
 Disable-ConsoleQuickEdit
 
 function ConvertTo-PsLiteral {
@@ -47,6 +61,12 @@ if ($isRealRun -and -not $ConfirmPermanentDeletion -and
     @($actions | Where-Object { $_.disposition -eq 'permanent' }).Count -gt 0) {
     [Console]::Error.WriteLine('Permanent deletion requires -ConfirmPermanentDeletion. No plan actions were executed.')
     exit 2
+}
+
+foreach ($action in $actions) {
+    if ($action.type -in @('remove_longpath_dir', 'clean_cache_best_effort', 'remove_file')) {
+        $action.path = Assert-StorageDeletionPath ([string]$action.path)
+    }
 }
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -111,7 +131,7 @@ try {
         if (-not $isRealRun) {
             # Dry-run validation
             $previewDetail = ""
-            $disposition = if ($act.disposition -eq 'permanent') { 'PERMANENT DELETE (separate confirmation required)' } else { 'RECOVERABLE QUARANTINE' }
+            $disposition = if ($act.disposition -eq 'permanent') { 'IRREVERSIBLE PERMANENT DELETE (separate confirmation required)' } else { 'RECOVERABLE QUARANTINE' }
             switch ($type) {
                 'move_dir_atomic'       { $previewDetail = "$($act.source) -> $($act.destination) (SrcExists=$(Test-Path -LiteralPath $act.source), DstExists=$(Test-Path -LiteralPath $act.destination))" }
                 'move_dir_cross_volume' { $previewDetail = "$($act.source) -> $($act.destination) (SrcExists=$(Test-Path -LiteralPath $act.source))" }
@@ -179,6 +199,7 @@ try {
                     $detail = "Copied to $destinationPath; original retained at $sourceHold"
                 }
                 { $_ -in 'remove_longpath_dir', 'clean_cache_best_effort', 'remove_file' } {
+                    $act.path = Assert-StorageDeletionPath $act.path
                     if (-not (Test-Path -LiteralPath $act.path)) {
                         $status = 'SKIPPED'; $detail = "Already absent: $($act.path)"
                         break

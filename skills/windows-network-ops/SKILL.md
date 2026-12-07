@@ -20,6 +20,8 @@ Evidence-first, strictly-serial Windows 10/11 network diagnostics, reversible tu
 multi-environment profile switching. All scripts dynamically discover physical NICs via
 [net-common.ps1](./scripts/net-common.ps1) (zero hardcoded adapter names or OS locales).
 
+For administrator changes from a normal-user shell, exit code 3 means the administrator phase is pending. Open the printed `.cmd` yourself for one UAC prompt. If you cancel, administrator changes are unapplied; the printed undo script covers any current-user proxy cleanup.
+
 ## Non-Negotiable Execution Rules
 
 1. **Strict Serial Execution**: Run ping, traceroute, DNS benchmarks, and speedtests one
