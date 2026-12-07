@@ -156,8 +156,9 @@ function Assert-StorageDeletionPath {
     if ($candidate -notmatch '^[A-Za-z]:\\[^\\]' -or $candidate.Substring(2) -match '[:*?"<>|/\x00-\x1f]') {
         throw 'Protected or invalid deletion target.'
     }
-    $full = Expand-StorageDeletionPath $candidate
-    foreach ($segment in $full.Substring(3).TrimEnd('\').Split('\')) {
+    $full = $candidate.TrimEnd('\')
+    $validationPath = Expand-StorageDeletionPath $full
+    foreach ($segment in $validationPath.Substring(3).TrimEnd('\').Split('\')) {
         if (-not $segment -or $segment -match '(?i)[. ]$|~\d+(?:\.[^.]+)?$|^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)') {
             throw 'Protected or invalid deletion target.'
         }
@@ -167,15 +168,15 @@ function Assert-StorageDeletionPath {
     foreach ($tree in $protectedTrees) {
         if (-not $tree) { continue }
         $protected = $tree.TrimEnd('\')
-        if ($full.Equals($protected, 'OrdinalIgnoreCase') -or $full.StartsWith("$protected\", 'OrdinalIgnoreCase') -or
-            $protected.StartsWith("$full\", 'OrdinalIgnoreCase')) {
+        if ($validationPath.Equals($protected, 'OrdinalIgnoreCase') -or $validationPath.StartsWith("$protected\", 'OrdinalIgnoreCase') -or
+            $protected.StartsWith("$validationPath\", 'OrdinalIgnoreCase')) {
             throw 'Protected deletion target.'
         }
     }
-    if ($profile -and ($full.Equals($profile, 'OrdinalIgnoreCase') -or $profile.StartsWith("$full\", 'OrdinalIgnoreCase'))) {
+    if ($profile -and ($validationPath.Equals($profile, 'OrdinalIgnoreCase') -or $profile.StartsWith("$validationPath\", 'OrdinalIgnoreCase'))) {
         throw 'Protected deletion target.'
     }
-    for ($parent = [IO.Path]::GetDirectoryName($full); $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
+    for ($parent = [IO.Path]::GetDirectoryName($validationPath); $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
         try { $item = Get-Item -LiteralPath $parent -Force -ErrorAction Stop }
         catch [System.Management.Automation.ItemNotFoundException] { continue }
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Deletion through a reparse point is blocked.' }
