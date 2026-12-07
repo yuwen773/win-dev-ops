@@ -191,7 +191,7 @@ index f4680bf..fac5b27 100644
        "description": "Point Maven localRepository to D:\\Cache\\maven"
      }
 diff --git a/scripts/fast-audit.ps1 b/scripts/fast-audit.ps1
-index 3d62eda1cd9f0c232182a89f82eb374fe10a693e..3290daa0177a6e7a3e21bf09502fc46856e86f82 100644
+index 3d62eda..3290daa 100644
 --- a/scripts/fast-audit.ps1
 +++ b/scripts/fast-audit.ps1
 @@ -9,7 +9,8 @@
@@ -799,338 +799,523 @@ index 0000000..360a563
 +} finally {
 +    Stop-Transcript | Out-Null
 +}
-diff --git a/scripts/invoke-storage-plan.ps1 b/scripts/invoke-storage-plan.ps1
-index a3165b36db2f7f80b678e0a4ea2c3ef1fd9506fb..ec7f2a6ed7c539381aec635e8e89e854d14078ef 100644
---- a/scripts/invoke-storage-plan.ps1
-+++ b/scripts/invoke-storage-plan.ps1
-@@ -7,15 +7,31 @@
-     - Records full Start-Transcript log + JSON summary + auto-generated undo_<ts>.ps1 rollback script.
-     - Uses safe-fs.ps1 atomic primitives and rstrtmgr.dll lock diagnostics on any access failure.
- #>
-+[CmdletBinding(DefaultParameterSetName = 'Legacy')]
- param(
--    [Parameter(Mandatory = $true)][string]$PlanPath,
-+    [Parameter(Mandatory, Position = 0, ParameterSetName = 'Legacy')]
-+    [Parameter(Mandatory, ParameterSetName = 'Preview')][string]$PlanPath,
-+    [Parameter(Mandatory, ParameterSetName = 'Apply')][string]$PreviewId,
-+    [Parameter(ParameterSetName = 'Apply')][string]$PlanSha256,
-+    [Parameter(Mandatory, ParameterSetName = 'Preview')]
-+    [Parameter(Mandatory, ParameterSetName = 'Apply')][string]$OutJson,
-     [switch]$Execute,
-     [switch]$ConfirmedByUser,
-+    [switch]$ConfirmPermanentDeletion,
-     [string]$LogDir = (Join-Path $env:LOCALAPPDATA "windows-storage-ops\logs")
- )
- 
--$ErrorActionPreference = 'Continue'
-+$ErrorActionPreference = 'Stop'
- . (Join-Path $PSScriptRoot "safe-fs.ps1")
-+. (Join-Path $PSScriptRoot "plan-journal.ps1")
-+if ($PSCmdlet.ParameterSetName -ne 'Legacy') {
-+    . (Join-Path $PSScriptRoot 'storage-contract.ps1')
-+    if ($PSCmdlet.ParameterSetName -eq 'Preview') {
-+        exit (Invoke-StoragePreview -PlanPath $PlanPath -LogDir $LogDir -OutJson $OutJson -Execute:$Execute)
-+    }
-+    exit (Invoke-StorageApprovedPlan -PreviewId $PreviewId -PlanSha256 $PlanSha256 -LogDir $LogDir -OutJson $OutJson `
-+        -Execute:$Execute -ConfirmedByUser:$ConfirmedByUser -ConfirmPermanentDeletion:$ConfirmPermanentDeletion)
-+}
- Disable-ConsoleQuickEdit
- 
- function ConvertTo-PsLiteral {
-@@ -38,12 +54,17 @@ if ($actions.Count -eq 0) {
- # Hard Authorization Gate
- $isRealRun = ($Execute.IsPresent -and $ConfirmedByUser.IsPresent)
- if ($Execute.IsPresent -and -not $ConfirmedByUser.IsPresent) {
--    Write-Error "AUTHORIZATION GATE BLOCKED: -Execute requires explicit -ConfirmedByUser after user approval via AskUserQuestion/confirmation."
-+    [Console]::Error.WriteLine("AUTHORIZATION GATE BLOCKED: -Execute requires explicit -ConfirmedByUser.")
-+    exit 2
-+}
-+if ($isRealRun -and -not $ConfirmPermanentDeletion -and
-+    @($actions | Where-Object { $_.disposition -eq 'permanent' }).Count -gt 0) {
-+    [Console]::Error.WriteLine('Permanent deletion requires -ConfirmPermanentDeletion. No plan actions were executed.')
-     exit 2
- }
- 
- $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
--$ts = Get-Date -Format 'yyyyMMdd_HHmmss'
-+$ts = '{0}_{1}' -f (Get-Date -Format 'yyyyMMdd_HHmmss'), [guid]::NewGuid().ToString('N').Substring(0, 8)
- New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
- 
- $logFile    = Join-Path $LogDir "run_${ts}.log"
-@@ -53,12 +74,24 @@ $undoFile   = Join-Path $LogDir "undo_${ts}.ps1"
- $modeLabel = if ($isRealRun) { "EXECUTE (AUTHORIZED)" } else { "DRY-RUN PREVIEW (NO CHANGES)" }
- Start-Transcript -Path $logFile -Force | Out-Null
- 
--$undoLines = New-Object System.Collections.Generic.List[string]
--$undoLines.Add("#requires -Version 5.1")
--$undoLines.Add("# Auto-generated rollback script for plan '$($plan.name)' ($ts)")
--$undoLines.Add("# NOTE: Only reversible actions (moves, env vars, PATH, config edits) are included; permanent deletions cannot be undone.")
--$undoLines.Add("`$ErrorActionPreference = 'Continue'")
--$undoLines.Add(". $(ConvertTo-PsLiteral (Join-Path $PSScriptRoot 'safe-fs.ps1'))")
-+$undoHeader = @(
-+    '#requires -Version 7.0'
-+    '$ErrorActionPreference = "Stop"'
-+    ". $(ConvertTo-PsLiteral (Join-Path $PSScriptRoot 'safe-fs.ps1'))"
-+    '# Permanent deletions, when separately authorized, are not included.'
+diff --git a/scripts/invoke-storage-admin-plan.ps1 b/scripts/invoke-storage-admin-plan.ps1
+new file mode 100644
+index 0000000..82d651a
+--- /dev/null
++++ b/scripts/invoke-storage-admin-plan.ps1
+@@ -0,0 +1,295 @@
++#requires -Version 7.0
++[CmdletBinding()]
++param(
++    [Parameter(Mandatory)][ValidateSet('Preview', 'Execute', 'Apply', 'Undo', 'Restore')][string]$Mode,
++    [string]$PlanPath,
++    [string]$RunId,
++    [string]$PlanSha256,
++    [string]$OutJson,
++    [string]$LogDir = (Join-Path $env:LOCALAPPDATA 'windows-storage-ops\logs'),
++    [switch]$ConfirmedByUser
 +)
-+$undoSteps = [System.Collections.Generic.List[string]]::new()
-+function Protect-StorageStep([string]$Undo) {
-+    $undoSteps.Add($Undo)
-+    Save-PlanUndo -Path $undoFile -Header $undoHeader -Steps $undoSteps.ToArray()
-+    Write-PlanStepStatus -Directory $stepLogDir -Index $idx -Type $type -Status 'PREPARED'
++
++$ErrorActionPreference = 'Stop'
++. (Join-Path $PSScriptRoot 'plan-journal.ps1')
++. (Join-Path $PSScriptRoot 'storage-contract.ps1')
++
++function Test-Administrator {
++    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
++    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 +}
 +
-+function Get-QuarantinePath([string]$Path) {
-+    $parent = [IO.Path]::GetDirectoryName($Path)
-+    if (-not $parent) { throw 'A drive root cannot be quarantined or deleted.' }
-+    return Join-Path $parent ('.win-dev-ops-quarantine-' + [guid]::NewGuid().ToString('N'))
++function Get-PageFileState {
++    $rows = @(Get-CimInstance Win32_PageFileSetting | Sort-Object Name | ForEach-Object {
++        [ordered]@{ path = [string]$_.Name; initial_mb = [int]$_.InitialSize; maximum_mb = [int]$_.MaximumSize }
++    })
++    return [ordered]@{ automatic = [bool](Get-CimInstance Win32_ComputerSystem).AutomaticManagedPagefile; settings = $rows }
 +}
- 
- function Get-FixedDriveFreeMap {
-     $map = [ordered]@{}
-@@ -80,6 +113,8 @@ try {
-     $beforeFree = Get-FixedDriveFreeMap
-     $results = @()
-     $idx = 0
-+    $stepLogDir = Join-Path $LogDir "steps_$ts"
-+    if ($isRealRun) { $null = New-Item -ItemType Directory -Path $stepLogDir }
- 
-     foreach ($act in $actions) {
-         $idx++
-@@ -90,12 +125,13 @@ try {
-         if (-not $isRealRun) {
-             # Dry-run validation
-             $previewDetail = ""
-+            $disposition = if ($act.disposition -eq 'permanent') { 'PERMANENT DELETE (separate confirmation required)' } else { 'RECOVERABLE QUARANTINE' }
-             switch ($type) {
-                 'move_dir_atomic'       { $previewDetail = "$($act.source) -> $($act.destination) (SrcExists=$(Test-Path -LiteralPath $act.source), DstExists=$(Test-Path -LiteralPath $act.destination))" }
-                 'move_dir_cross_volume' { $previewDetail = "$($act.source) -> $($act.destination) (SrcExists=$(Test-Path -LiteralPath $act.source))" }
--                'remove_longpath_dir'   { $previewDetail = "DELETE DIR $($act.path) (Exists=$(Test-Path -LiteralPath $act.path))" }
--                'clean_cache_best_effort' { $previewDetail = "CLEAN CACHE $($act.path) (Exists=$(Test-Path -LiteralPath $act.path))" }
--                'remove_file'           { $previewDetail = "DELETE FILE $($act.path) (Exists=$(Test-Path -LiteralPath $act.path))" }
-+                'remove_longpath_dir'   { $previewDetail = "$disposition directory $($act.path) (Exists=$(Test-Path -LiteralPath $act.path))" }
-+                'clean_cache_best_effort' { $previewDetail = "$disposition cache $($act.path) (Exists=$(Test-Path -LiteralPath $act.path))" }
-+                'remove_file'           { $previewDetail = "$disposition file $($act.path) (Exists=$(Test-Path -LiteralPath $act.path))" }
-                 'set_env_var'           { $previewDetail = "ENV [$($act.scope)] $($act.name) = '$($act.value)'" }
-                 'update_path_replace'   { $previewDetail = "PATH [$($act.scope)] replace '$($act.oldPattern)' -> '$($act.newValue)'" }
-                 'update_text_replace'   { $previewDetail = "CONFIG $($act.path): '$($act.find)' -> '$($act.replace)' (Exists=$(Test-Path -LiteralPath $act.path))" }
-@@ -112,12 +148,17 @@ try {
-         try {
-             switch ($type) {
-                 'move_dir_atomic' {
-+                    if (-not (Test-Path -LiteralPath $act.source -PathType Container) -or (Test-Path -LiteralPath $act.destination)) {
-+                        throw 'Atomic move requires an existing source directory and an unused destination.'
++
++function Get-AdminStorageAction($Plan) {
++    if ($Plan.schema_version -ne 1) { throw 'UNSUPPORTED_PLAN_VERSION' }
++    $base = [ordered]@{ step_id = '1'; type = [string]$Plan.type; target = ''; scope = 'admin'; status = 'READY'; reason_code = ''; requires_permanent_confirmation = $false }
++    if ($Plan.type -ceq 'set_pagefile') {
++        if ($Plan.initial_mb -isnot [long] -and $Plan.initial_mb -isnot [int]) { throw 'INVALID_PAGEFILE_RANGE' }
++        if ($Plan.maximum_mb -isnot [long] -and $Plan.maximum_mb -isnot [int]) { throw 'INVALID_PAGEFILE_RANGE' }
++        if ($Plan.initial_mb -lt 1024 -or $Plan.maximum_mb -gt 65536 -or $Plan.maximum_mb -lt $Plan.initial_mb) { throw 'INVALID_PAGEFILE_RANGE' }
++        $base.target = "$($env:SystemDrive)\pagefile.sys"
++        $base.before = [ordered]@{ state = 'present'; pagefile = (Get-PageFileState) }
++        $base.after = [ordered]@{ state = 'unknown'; initial_mb = [int]$Plan.initial_mb; maximum_mb = [int]$Plan.maximum_mb; pending_reboot = $true }
++        $base.risk = 'reversible'; $base.reversible = $true
++        $base.preconditions = @([ordered]@{ code = 'PAGEFILE_CONFIGURATION_MEASURED'; passed = $true })
++        return $base
++    }
++    if ($Plan.type -cne 'compact_vhdx') { throw 'UNSUPPORTED_ADMIN_ACTION' }
++    $path = [string]$Plan.path
++    if ($path -notmatch '^[A-Za-z]:\\[^:*?"<>|;/\p{C}]+\.vhdx$') { throw 'INVALID_VHDX_PATH' }
++    $full = [IO.Path]::GetFullPath($path)
++    if ($full -cne $path -or $full.StartsWith("$env:SystemRoot\", 'OrdinalIgnoreCase')) { throw 'PROTECTED_TARGET' }
++    Assert-StoragePlainPath $full
++    $file = Get-Item -LiteralPath $full -Force
++    if ($file.PSIsContainer -or $file.Length -lt 1) { throw 'INVALID_VHDX_PATH' }
++    if ($full -match '[^\x20-\x7E]' -and -not (Get-Command Optimize-VHD -ErrorAction SilentlyContinue)) { throw 'UNICODE_REQUIRES_OPTIMIZE_VHD' }
++    $base.target = $full
++    $base.before = [ordered]@{ state = 'present'; size_bytes = $file.Length; modified_ticks = $file.LastWriteTimeUtc.Ticks }
++    $base.after = [ordered]@{ state = 'unknown' }
++    $base.risk = 'permanent'; $base.reversible = $false
++    $base.preconditions = @([ordered]@{ code = 'VHDX_FILE_MEASURED'; passed = $true })
++    return $base
++}
++
++function Get-FailureCode($ErrorRecord, [string]$Fallback) {
++    if ($ErrorRecord.Exception.Message -cmatch '^[A-Z_]+$') { return $ErrorRecord.Exception.Message }
++    return $Fallback
++}
++
++function New-AdminPreview {
++    Assert-StorageResultDestination $OutJson
++    $id = [guid]::NewGuid().ToString('N')
++    $preview = New-StoragePreview $id ''
++    try {
++        $bytes = [IO.File]::ReadAllBytes($PlanPath)
++        if ($bytes.Length -gt 65536) { throw 'ADMIN_PLAN_TOO_LARGE' }
++        $draft = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable
++        $action = Get-AdminStorageAction $draft
++        $directory = Join-Path $LogDir "desktop-previews/$id"
++        $null = [IO.Directory]::CreateDirectory($directory)
++        [IO.File]::WriteAllBytes((Join-Path $directory 'admin-plan.json'), $bytes)
++        $preview.plan_sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
++        $preview.actions = @($action); $preview.approvable = $true
++        Write-AtomicPlanJson (Join-Path $directory 'preview.json') $preview -NoClobber
++        return Save-StorageResult $OutJson $preview 0
++    } catch {
++        $preview.reason_code = Get-FailureCode $_ 'ADMIN_PREFLIGHT_FAILED'
++        return Save-StorageResult $OutJson $preview 2
++    }
++}
++
++function Get-ApprovedAdminPlan {
++    $directory = Join-Path $LogDir "desktop-previews/$RunId"
++    $planFile = Join-Path $directory 'admin-plan.json'
++    $previewFile = Join-Path $directory 'preview.json'
++    Assert-StoragePlainPath $planFile
++    Assert-StoragePlainPath $previewFile
++    $bytes = [IO.File]::ReadAllBytes($planFile)
++    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
++    $preview = Read-StorageJson $previewFile
++    if ($preview.schema_version -ne 1 -or $preview.preview_id -cne $RunId -or -not $preview.approvable -or
++        $preview.actions.Count -ne 1 -or $preview.plan_sha256 -cne $hash -or $PlanSha256 -cne $hash) { throw 'PREVIEW_CHANGED' }
++    $plan = [Text.Encoding]::UTF8.GetString($bytes) | ConvertFrom-Json -AsHashtable
++    return @{ plan = $plan; preview = $preview; directory = $directory }
++}
++
++function Assert-StableAdminAction($Approved) {
++    $action = Get-AdminStorageAction $Approved.plan
++    if (($action | ConvertTo-Json -Depth 12 -Compress) -cne ($Approved.preview.actions[0] | ConvertTo-Json -Depth 12 -Compress)) {
++        throw 'TARGET_CHANGED'
++    }
++    return $action
++}
++
++function Start-AdminStorageProcess([string]$NextMode) {
++    $parameters = @('-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Mode', $NextMode,
++        '-RunId', $RunId, '-PlanSha256', $PlanSha256, '-LogDir', "`"$LogDir`"", '-ConfirmedByUser')
++    try {
++        return (Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -Verb RunAs -ArgumentList $parameters -WindowStyle Hidden -Wait -PassThru).ExitCode
++    } catch {
++        if ($_.Exception.NativeErrorCode -eq 1223 -or $_.Exception.InnerException.NativeErrorCode -eq 1223) { return 1223 }
++        throw
++    }
++}
++
++function Invoke-ApprovedAdminPlan {
++    Assert-StorageResultDestination $OutJson
++    $run = New-StorageRun $RunId $PlanSha256 ''
++    $lock = $null
++    $mutationLock = $null
++    $runPath = $null
++    try {
++        if (-not $ConfirmedByUser) { throw 'CONFIRMATION_REQUIRED' }
++        if (Test-Administrator) { throw 'USER_CONTEXT_REQUIRED' }
++        $approved = Get-ApprovedAdminPlan
++        $action = Assert-StableAdminAction $approved
++        $mutationLock = Open-StorageMutationLock $LogDir
++        $lockPath = Join-Path $approved.directory 'approval.lock'
++        $lock = [IO.File]::Open($lockPath, 'CreateNew', 'ReadWrite', 'None')
++        $directory = Join-Path $LogDir "desktop-runs/$RunId"
++        $null = [IO.Directory]::CreateDirectory($directory)
++        $runPath = Join-Path $directory 'run-manifest.json'
++        $run.status = 'RUNNING'
++        $run.approval = [ordered]@{ preview_id = $RunId; plan_sha256 = $PlanSha256; permanent_confirmed = $false }
++        $run.phases = @([ordered]@{ scope = 'admin'; status = 'NOT_RUN' })
++        $run.steps = @([ordered]@{ step_id = '1'; type = $action.type; target = $action.target; scope = 'admin'; status = 'NOT_RUN'; reversible = $action.reversible })
++        Save-StorageRun $runPath $run $run.steps[0]
++        $code = Start-AdminStorageProcess 'Apply'
++        $run = Read-StorageJson $runPath
++        if ($code -eq 1223) {
++            $run.status = 'CANCELLED'; $run.reason_code = 'UAC_CANCELLED'; $run.phases[0].status = 'CANCELLED'
++        } elseif ($run.status -eq 'RUNNING') {
++            $run.status = 'INTERRUPTED'; $run.reason_code = 'ADMIN_RESULT_UNAVAILABLE'; $run.phases[0].status = 'INTERRUPTED'
++        }
++        Save-StorageRun $runPath $run $run.steps[0]
++        return Save-StorageResult $OutJson $run $(if ($run.status -eq 'SUCCEEDED') { 0 } else { 1 })
++    } catch {
++        $run.reason_code = Get-FailureCode $_ 'ADMIN_EXECUTION_REJECTED'
++        if ($runPath -and [IO.File]::Exists($runPath)) {
++            $run = Read-StorageJson $runPath
++            $run.status = 'INTERRUPTED'; $run.reason_code = 'ADMIN_RESULT_UNAVAILABLE'; $run.phases[0].status = 'INTERRUPTED'
++            Save-StorageRun $runPath $run
++        }
++        return Save-StorageResult $OutJson $run 2
++    } finally {
++        if ($lock) { $lock.Dispose() }
++        if ($mutationLock) { $mutationLock.Dispose() }
++    }
++}
++
++function Invoke-ElevatedStorageAction {
++    if (-not (Test-Administrator) -or -not $ConfirmedByUser) { return 2 }
++    $approved = Get-ApprovedAdminPlan
++    $runPath = Join-Path $LogDir "desktop-runs/$RunId/run-manifest.json"
++    Assert-StoragePlainPath $runPath
++    $run = Read-StorageJson $runPath
++    if ($run.schema_version -ne 1 -or $run.domain -cne 'storage' -or $run.run_id -cne $RunId -or
++        $run.approval.preview_id -cne $RunId -or $run.approval.plan_sha256 -cne $PlanSha256 -or
++        $run.status -cne 'RUNNING' -or $run.steps[0].status -cne 'NOT_RUN') { return 2 }
++    $step = $run.steps[0]
++    try {
++        $action = Assert-StableAdminAction $approved
++        $run.phases[0].status = 'RUNNING'
++        $step.status = if ($step.reversible) { 'PREPARED' } else { 'IRREVERSIBLE_STARTED' }
++        $evidence = Join-Path ([IO.Path]::GetDirectoryName($runPath)) 'admin-evidence'
++        $null = [IO.Directory]::CreateDirectory($evidence)
++        if ($step.reversible) {
++            $step.undo_ref = 'admin-evidence/pagefile-before.json'
++            Write-AtomicPlanJson (Join-Path $evidence 'pagefile-before.json') $action.before.pagefile -NoClobber
++        }
++        Save-StorageRun $runPath $run $step
++        $tool = Join-Path $PSScriptRoot 'invoke-admin-storage-ops.ps1'
++        $argsByAction = if ($step.reversible) {
++            @{ SetPageFile = $true; PageFileDrive = $env:SystemDrive; PageFileInitialMB = $action.after.initial_mb; PageFileMaxMB = $action.after.maximum_mb }
++        } else { @{ CompactVhdxPaths = @($action.target) } }
++        & $tool @argsByAction -Execute -ConfirmedByUser -LogDir $evidence
++        $result = @(Get-ChildItem -LiteralPath $evidence -Filter 'admin_storage_ops_*.json' -File)
++        if ($result.Count -ne 1) { throw 'ADMIN_RESULT_UNAVAILABLE' }
++        $details = Read-StorageJson $result[0].FullName
++        if ($details.Status -cne 'SUCCESS' -or $details.Steps.Count -ne 1 -or $details.Steps[0].Status -cne 'OK') { throw 'ADMIN_STEP_FAILED' }
++        if ($step.reversible) {
++            $step.applied_pagefile = Get-PageFileState
++            $step.pending_reboot = $true
++        }
++        $step.status = if ($step.reversible) { 'APPLIED' } else { 'IRREVERSIBLE' }
++        $run.status = 'SUCCEEDED'; $run.phases[0].status = 'SUCCEEDED'
++        Save-StorageRun $runPath $run $step
++        return 0
++    } catch {
++        $run.reason_code = Get-FailureCode $_ 'ADMIN_STEP_FAILED'
++        $run.status = 'FAILED'; $run.phases[0].status = 'FAILED'
++        # Keep a prepared state if the underlying tool might already have written.
++        if ($step.status -eq 'NOT_RUN') { $step.status = 'FAILED' }
++        Save-StorageRun $runPath $run $step
++        return 1
++    }
++}
++
++function Invoke-AdminStorageUndo {
++    Assert-StorageResultDestination $OutJson
++    $runPath = Join-Path $LogDir "desktop-runs/$RunId/run-manifest.json"
++    Assert-StoragePlainPath $runPath
++    $run = Read-StorageJson $runPath
++    $PlanSha256 = $run.plan_sha256
++    $lock = $null
++    $mutationLock = $null
++    try {
++        if (Test-Administrator) { throw 'USER_CONTEXT_REQUIRED' }
++        if ($run.run_id -cne $RunId -or $run.schema_version -ne 1 -or $run.steps.Count -ne 1 -or $run.steps[0].status -cne 'APPLIED' -or -not $run.steps[0].reversible) { throw 'ADMIN_UNDO_UNAVAILABLE' }
++        $approved = Get-ApprovedAdminPlan
++        $mutationLock = Open-StorageMutationLock $LogDir
++        $lock = [IO.File]::Open((Join-Path $approved.directory 'approval.lock'), 'Open', 'ReadWrite', 'None')
++        $code = Start-AdminStorageProcess 'Restore'
++        $run = Read-StorageJson $runPath
++        if ($code -eq 1223) { $run.undo_status = 'NEEDS_ATTENTION'; $run.steps[0].undo_reason_code = 'UAC_CANCELLED' }
++        return Save-StorageResult $OutJson $run $code
++    } catch {
++        $run.undo_status = 'NEEDS_ATTENTION'; $run.steps[0].undo_reason_code = Get-FailureCode $_ 'ADMIN_UNDO_UNAVAILABLE'
++        return Save-StorageResult $OutJson $run 2
++    } finally {
++        if ($lock) { $lock.Dispose() }
++        if ($mutationLock) { $mutationLock.Dispose() }
++    }
++}
++
++function Restore-AdminPageFile {
++    if (-not (Test-Administrator) -or -not $ConfirmedByUser) { return 2 }
++    $approved = Get-ApprovedAdminPlan
++    $runPath = Join-Path $LogDir "desktop-runs/$RunId/run-manifest.json"
++    Assert-StoragePlainPath $runPath
++    $run = Read-StorageJson $runPath
++    $step = $run.steps[0]
++    if ($run.schema_version -ne 1 -or $run.run_id -cne $RunId -or $run.plan_sha256 -cne $PlanSha256 -or
++        $approved.plan.type -cne 'set_pagefile' -or $step.type -cne 'set_pagefile' -or $step.status -cne 'APPLIED' -or
++        $step.undo_ref -cne 'admin-evidence/pagefile-before.json') { return 2 }
++    try {
++        $undo = Join-Path ([IO.Path]::GetDirectoryName($runPath)) $step.undo_ref
++        Assert-StoragePlainPath $undo
++        $before = Read-StorageJson $undo
++        if (($before | ConvertTo-Json -Depth 8 -Compress) -cne ($approved.preview.actions[0].before.pagefile | ConvertTo-Json -Depth 8 -Compress) -or
++            $before.automatic -isnot [bool]) { throw 'UNDO_RECORD_INVALID' }
++        if (((Get-PageFileState) | ConvertTo-Json -Depth 8 -Compress) -cne ($step.applied_pagefile | ConvertTo-Json -Depth 8 -Compress)) { throw 'TARGET_CHANGED' }
++        $target = "$($env:SystemDrive)\pagefile.sys"
++        $previous = @($before.settings | Where-Object path -ieq $target)
++        if ($previous.Count -gt 1 -or ($previous.Count -eq 1 -and ($previous[0].initial_mb -lt 0 -or $previous[0].maximum_mb -lt 0 -or
++            $previous[0].initial_mb -gt [uint32]::MaxValue -or $previous[0].maximum_mb -gt [uint32]::MaxValue))) { throw 'UNDO_RECORD_INVALID' }
++        $step.status = 'UNDO_PREPARED'
++        Save-StorageRun $runPath $run $step
++        $system = Get-CimInstance Win32_ComputerSystem
++        if ($before.automatic) {
++            Set-CimInstance -InputObject $system -Property @{ AutomaticManagedPagefile = $true } | Out-Null
++        } else {
++            Set-CimInstance -InputObject $system -Property @{ AutomaticManagedPagefile = $false } | Out-Null
++            $current = Get-CimInstance Win32_PageFileSetting | Where-Object Name -ieq $target | Select-Object -First 1
++            if ($previous.Count -eq 0) {
++                if ($current) { Remove-CimInstance -InputObject $current }
++            } else {
++                $properties = @{ InitialSize = [uint32]$previous[0].initial_mb; MaximumSize = [uint32]$previous[0].maximum_mb }
++                if ($current) { Set-CimInstance -InputObject $current -Property $properties | Out-Null }
++                else { $properties.Name = $target; New-CimInstance -ClassName Win32_PageFileSetting -Property $properties | Out-Null }
++            }
++        }
++        $step.status = 'UNDONE'; $run.undo_status = 'SUCCEEDED'
++        Save-StorageRun $runPath $run $step
++        return 0
++    } catch {
++        $run.undo_status = 'NEEDS_ATTENTION'; $step.undo_reason_code = Get-FailureCode $_ 'ADMIN_UNDO_FAILED'
++        Save-StorageRun $runPath $run $step
++        return 1
++    }
++}
++
++if ($Mode -eq 'Preview') { exit (New-AdminPreview) }
++if ($RunId -cnotmatch '^[0-9a-f]{32}$') { exit 2 }
++switch ($Mode) {
++    Execute { exit (Invoke-ApprovedAdminPlan) }
++    Apply { exit (Invoke-ElevatedStorageAction) }
++    Undo { exit (Invoke-AdminStorageUndo) }
++    Restore { exit (Restore-AdminPageFile) }
++}
+diff --git a/scripts/invoke-storage-quarantine.ps1 b/scripts/invoke-storage-quarantine.ps1
+new file mode 100644
+index 0000000..cde5f45
+--- /dev/null
++++ b/scripts/invoke-storage-quarantine.ps1
+@@ -0,0 +1,210 @@
++#requires -Version 7.0
++[CmdletBinding()]
++param(
++    [Parameter(Mandatory)][string]$RunId,
++    [Parameter(Mandatory)][string]$ItemId,
++    [Parameter(Mandatory)][ValidateSet('Restore', 'Purge')][string]$Action,
++    [Parameter(Mandatory)][string]$OutJson,
++    [string]$LogDir = (Join-Path $env:LOCALAPPDATA 'windows-storage-ops\logs'),
++    [switch]$ConfirmedByUser
++)
++
++$ErrorActionPreference = 'Stop'
++. (Join-Path $PSScriptRoot 'plan-journal.ps1')
++. (Join-Path $PSScriptRoot 'storage-contract.ps1')
++
++function Get-AvailableBytes([string]$Path) {
++    try { return [IO.DriveInfo]::new([IO.Path]::GetPathRoot($Path)).AvailableFreeSpace } catch { return $null }
++}
++
++function Remove-HeldCacheDirectory([string]$Directory, [string]$Root, $Expected) {
++    Assert-StoragePlainPath $Directory
++    foreach ($entry in [IO.Directory]::GetFileSystemEntries($Directory)) {
++        Assert-StoragePlainPath $entry
++        $relative = [IO.Path]::GetRelativePath($Root, $entry)
++        if (-not $Expected.ContainsKey($relative)) { throw 'QUARANTINE_CHANGED' }
++        $recorded = $Expected[$relative]
++        if ([IO.File]::GetAttributes($entry) -band [IO.FileAttributes]::Directory) {
++            if ($recorded.kind -cne 'dir' -or (Get-StorageObjectIdentity $entry) -cne $recorded.identity) {
++                throw 'QUARANTINE_CHANGED'
++            }
++            Remove-HeldCacheDirectory $entry $Root $Expected
++        } else {
++            $state = Get-StorageFileState $entry
++            if ($recorded.kind -cne 'file' -or $state.size_bytes -ne $recorded.size_bytes -or
++                $state.sha256 -cne $recorded.sha256 -or (Get-StorageObjectIdentity $entry) -cne $recorded.identity) {
++                throw 'QUARANTINE_CHANGED'
++            }
++            [IO.File]::Delete($entry)
++        }
++    }
++    Assert-StoragePlainPath $Directory
++    [IO.Directory]::Delete($Directory, $false)
++}
++
++function Get-HeldByteCount([string]$Path, [bool]$IsDirectory) {
++    if (-not (Test-Path -LiteralPath $Path)) { return [long]0 }
++    if (-not $IsDirectory) { return [long]([IO.FileInfo]::new($Path).Length) }
++    Assert-StoragePlainPath $Path
++    $total = [long]0
++    $stack = [Collections.Generic.Stack[string]]::new()
++    $stack.Push($Path)
++    while ($stack.Count -gt 0) {
++        $current = $stack.Pop()
++        Assert-StoragePlainPath $current
++        foreach ($sub in [IO.Directory]::EnumerateDirectories($current)) { $stack.Push($sub) }
++        foreach ($file in [IO.Directory]::EnumerateFiles($current)) {
++            $fileInfo = [IO.FileInfo]::new($file)
++            if ($fileInfo.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline)) {
++                throw 'REPARSE_POINT'
++            }
++            $total += $fileInfo.Length
++        }
++    }
++    return $total
++}
++
++function Invoke-QuarantineAction {
++    Assert-StorageResultDestination $OutJson
++    $run = New-StorageRun $RunId '' 'RUN_UNAVAILABLE'
++    $lock = $null
++    $mutationLock = $null
++    try {
++        if (-not $ConfirmedByUser) { throw 'CONFIRMATION_REQUIRED' }
++        if ($RunId -cnotmatch '^[0-9a-f]{32}$' -or $ItemId -cnotmatch '^[0-9a-f]{32}$') { throw 'INVALID_QUARANTINE_ID' }
++        $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
++        if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'USER_CONTEXT_REQUIRED' }
++
++        $files = Get-DesktopRunFiles $LogDir $RunId
++        $manifest = $files.manifest
++        $mutationLock = Open-StorageMutationLock $LogDir
++        $recordedRun = Read-DesktopRunJson $manifest
++        $lock = Open-DesktopWriteLock (Get-DesktopRunLockPath $files $recordedRun) -Existing
++        $recordedRun = Read-DesktopRunJson $manifest
++        Assert-DesktopRecordedRun $files $recordedRun 'storage' $RunId
++        if ($recordedRun.status -notin @('SUCCEEDED', 'PARTIAL', 'FAILED', 'INTERRUPTED')) { throw 'RUN_RECORD_INVALID' }
++        $run = $recordedRun
++        $items = @($run.quarantine_items | Where-Object id -ceq $ItemId)
++        if ($items.Count -ne 1 -or $items[0].state -notin @('held', 'purge_interrupted')) { throw 'QUARANTINE_ITEM_UNAVAILABLE' }
++        $item = $items[0]
++        $indices = @(for ($i = 0; $i -lt $run.steps.Count; $i++) { if ($run.steps[$i].step_id -ceq $item.step_id) { $i } })
++        if ($indices.Count -ne 1) { throw 'UNDO_RECORD_INVALID' }
++        $index = $indices[0]
++        $step = $run.steps[$index]
++        $evidence = Get-StorageUndoEvidence $run $index $manifest $LogDir
++        $isDir = $evidence.directory
++        $original = $evidence.original
++        $held = $evidence.held
++        $availableBefore = Get-AvailableBytes $original
++        $reconciled = $false
++
++        if ($Action -eq 'Purge') {
++            if ($step.status -notin @('APPLIED', 'UNDO_CONFLICT', 'IRREVERSIBLE_STARTED')) { throw 'QUARANTINE_ITEM_UNAVAILABLE' }
++            $purgeInProgress = $step.status -ceq 'IRREVERSIBLE_STARTED' -or $item.state -eq 'purge_interrupted'
++            if ($step.status -ceq 'IRREVERSIBLE_STARTED' -and -not (Test-Path -LiteralPath $held)) {
++                $reconciled = $true
++            } else {
++                if (-not $purgeInProgress) {
++                    Assert-StorageHeldState $evidence $held
++                    if ($isDir) {
++                        $item.purge_identity = Get-StorageObjectIdentity $held
++                        $item.purge_inventory = @(Get-HeldCacheDirectoryInventory $held)
 +                    }
-+                    $src = ConvertTo-PsLiteral $act.source
-+                    $dst = ConvertTo-PsLiteral $act.destination
-+                    Protect-StorageStep "if (Test-Path -LiteralPath $dst) { `$r = Move-DirAtomic -Source $dst -Destination $src; if (-not `$r.Ok) { throw `$r.Message } }"
-                     $parent = Split-Path -Path $act.destination -Parent
-                     if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
-                     $r = Move-DirAtomic -Source $act.source -Destination $act.destination
-                     if ($r.Ok) {
-                         $detail = $r.Message
--                        $undoLines.Add("Move-DirAtomic -Source $(ConvertTo-PsLiteral $act.destination) -Destination $(ConvertTo-PsLiteral $act.source)")
-                     } else {
-                         $status = 'FAILED'
-                         $sampleFiles = @(Get-ChildItem -LiteralPath $act.source -Recurse -Depth 2 -File -Force -ErrorAction SilentlyContinue | Select-Object -First 80 -ExpandProperty FullName)
-@@ -127,48 +168,90 @@ try {
-                     }
-                 }
-                 'move_dir_cross_volume' {
--                    New-Item -ItemType Directory -Path $act.destination -Force | Out-Null
--                    robocopy $act.source $act.destination /E /MOVE /XJ /R:1 /W:1 /MT:8 /NFL /NDL /NJH /NJS /NP | Out-Null
--                    $rc = $LASTEXITCODE
--                    if ($rc -lt 8) {
--                        $detail = "robocopy exit=$rc ($($act.source) -> $($act.destination))"
--                        $undoLines.Add("robocopy $(ConvertTo-PsLiteral $act.destination) $(ConvertTo-PsLiteral $act.source) /E /MOVE /XJ /R:1 /W:1 /MT:8 /NFL /NDL /NJH /NJS /NP")
--                    } else {
--                        $status = 'FAILED'; $detail = "robocopy error exit=$rc"
-+                    if (-not (Test-Path -LiteralPath $act.source -PathType Container) -or (Test-Path -LiteralPath $act.destination)) {
-+                        throw 'Cross-volume move requires an existing source directory and an unused destination.'
-                     }
-+                    $sourcePath = [IO.Path]::GetFullPath($act.source).TrimEnd('\')
-+                    $destinationPath = [IO.Path]::GetFullPath($act.destination).TrimEnd('\')
-+                    $sourceHold = Get-QuarantinePath $sourcePath
-+                    $copyStage = Get-QuarantinePath $destinationPath
-+                    $destinationHold = Get-QuarantinePath $destinationPath
-+                    $src = ConvertTo-PsLiteral $sourcePath
-+                    $hold = ConvertTo-PsLiteral $sourceHold
-+                    $dst = ConvertTo-PsLiteral $destinationPath
-+                    $dstHold = ConvertTo-PsLiteral $destinationHold
-+                    $ownerMarker = ".win-dev-ops-move-$ts-$idx"
-+                    $resultMarker = ConvertTo-PsLiteral (Join-Path $destinationPath $ownerMarker)
-+                    Protect-StorageStep "if (Test-Path -LiteralPath $hold) { [IO.Directory]::Move($hold, $src) }; if (Test-Path -LiteralPath $resultMarker) { [IO.Directory]::Move($dst, $dstHold) }"
-+                    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $destinationPath) -Force
-+                    robocopy $sourcePath $copyStage /E /XJ /R:1 /W:1 /MT:8 /NFL /NDL /NJH /NJS /NP | Out-Null
-+                    $rc = $LASTEXITCODE
-+                    if ($rc -ge 8) { throw "robocopy failed (exit=$rc); partial copy left in $copyStage" }
-+                    Write-AtomicPlanText -Path (Join-Path $copyStage $ownerMarker) -Text $ts
-+                    [IO.Directory]::Move($sourcePath, $sourceHold)
-+                    [IO.Directory]::Move($copyStage, $destinationPath)
-+                    $detail = "Copied to $destinationPath; original retained at $sourceHold"
-                 }
--                'remove_longpath_dir' {
--                    $ok = Remove-LongPathDir -Path $act.path
--                    if ($ok) { $detail = "Removed $($act.path)" } else { $status = 'FAILED'; $detail = "Still exists: $($act.path)" }
--                }
--                'clean_cache_best_effort' {
--                    $r = Remove-FilesBestEffort -Directory $act.path
--                    $detail = "Deleted=$($r.Deleted), LockedSkipped=$($r.Locked)"
--                }
--                'remove_file' {
--                    if (Test-Path -LiteralPath $act.path) {
--                        Remove-Item -LiteralPath $act.path -Force -ErrorAction Stop
--                        $detail = "Deleted file $($act.path)"
--                    } else {
-+                { $_ -in 'remove_longpath_dir', 'clean_cache_best_effort', 'remove_file' } {
-+                    if (-not (Test-Path -LiteralPath $act.path)) {
-                         $status = 'SKIPPED'; $detail = "Already absent: $($act.path)"
-+                        break
++                } elseif ($isDir) {
++                    if (-not $item.Contains('purge_identity') -or -not $item.Contains('purge_inventory')) {
++                        throw 'PURGE_EVIDENCE_MISSING'
 +                    }
-+                    $item = Get-Item -LiteralPath $act.path -Force
-+                    if ($item.PSIsContainer -ne ($type -ne 'remove_file')) { throw 'Target type does not match the plan action.' }
-+                    $sourcePath = $item.FullName
-+                    $hold = Get-QuarantinePath $sourcePath
-+                    if ($act.disposition -eq 'permanent') {
-+                        Write-PlanStepStatus -Directory $stepLogDir -Index $idx -Type $type -Status 'IRREVERSIBLE_STARTED'
-+                        if ($type -eq 'clean_cache_best_effort') {
-+                            $sweep = Remove-FilesBestEffort -Directory $sourcePath
-+                            $status = 'IRREVERSIBLE'
-+                            $detail = "Permanently swept $sourcePath (Deleted=$($sweep.Deleted), LockedSkipped=$($sweep.Locked))"
-+                            break
-+                        }
-+                        if ($item.PSIsContainer) {
-+                            if (-not (Remove-LongPathDir -Path $sourcePath)) { throw 'Permanent directory deletion was incomplete.' }
++                    Assert-HeldCacheDirectoryInventory $held $item.purge_identity $item.purge_inventory
++                } else {
++                    Assert-StorageHeldState $evidence $held
++                }
++                $step.status = 'IRREVERSIBLE_STARTED'
++                Save-StorageRun $manifest $run $step
++                if ($isDir) {
++                    $expectedInventory = Get-HeldCacheInventoryMap $item.purge_inventory
++                    try { Remove-HeldCacheDirectory $held $held $expectedInventory }
++                    catch {
++                        $reason = if ($_.Exception.Message -cmatch '^[A-Z_]+$') {
++                            $_.Exception.Message
 +                        } else {
-+                            Remove-Item -LiteralPath $sourcePath -Force
++                            'PURGE_RECONCILIATION_REQUIRED'
 +                        }
-+                        $status = 'IRREVERSIBLE'
-+                        $detail = "Permanently deleted $sourcePath (no rollback)"
-+                        break
-+                    }
-+                    $src = ConvertTo-PsLiteral $sourcePath
-+                    $dst = ConvertTo-PsLiteral $hold
-+                    $ioType = if ($item.PSIsContainer) { '[IO.Directory]' } else { '[IO.File]' }
-+                    $removeEmptyCache = if ($type -eq 'clean_cache_best_effort') {
-+                        "if ([IO.Directory]::Exists($src)) { [IO.Directory]::Delete($src, `$false) }; "
-+                    } else { '' }
-+                    Protect-StorageStep "if (Test-Path -LiteralPath $dst) { $removeEmptyCache$($ioType)::Move($dst, $src) }"
-+                    try {
-+                        if ($item.PSIsContainer) { [IO.Directory]::Move($sourcePath, $hold) } else { [IO.File]::Move($sourcePath, $hold) }
-+                    } catch {
-+                        if ($type -eq 'clean_cache_best_effort') {
-+                            throw "Quarantine move failed for active cache '$sourcePath' ($($_.Exception.Message)). For live-locked caches such as AppData\Local\Temp, use `"disposition`": `"permanent`" with -ConfirmPermanentDeletion to sweep unlocked files while skipping active locks."
++                        $remainingBytes = $null
++                        try { $remainingBytes = Get-HeldByteCount $held $isDir } catch {}
++                        if ($null -ne $remainingBytes) {
++                            $item.purged_bytes = [Math]::Max([long]0, [long]$item.size_bytes - $remainingBytes)
++                            $item.residual_size_bytes = $remainingBytes
 +                        }
-+                        throw
++                        $item.state = 'purge_interrupted'
++                        Set-DesktopRunUnverified $run
++                        $run.last_quarantine_action = @{ item_id = $ItemId; action = 'purge'; status = 'INTERRUPTED'; reason_code = $reason }
++                        Save-StorageRun $manifest $run $step
++                        return Save-StorageResult $OutJson $run 1
 +                    }
-+                    if ($type -eq 'clean_cache_best_effort') {
-+                        $null = [IO.Directory]::CreateDirectory($sourcePath)
-                     }
-+                    $detail = "Quarantined to $hold"
-                 }
-                 'set_env_var' {
-                     $scope = if ($act.scope) { [string]$act.scope } else { 'User' }
-                     if ($scope -eq 'Machine' -and -not $isAdmin) { throw "Machine env var requires Administrator privileges." }
-                     $prev = [Environment]::GetEnvironmentVariable($act.name, $scope)
-+                    $prevEsc = ConvertTo-PsLiteral $prev
-+                    Protect-StorageStep "Set-EnvVarIdempotent -Name $(ConvertTo-PsLiteral $act.name) -Value $prevEsc -Scope $(ConvertTo-PsLiteral $scope)"
-                     $r = Set-EnvVarIdempotent -Name $act.name -Value $act.value -Scope $scope
--                    $detail = "Scope=$scope Changed=$($r.Changed) Value='$($act.value)'"
--                    if ($r.Changed) {
--                        $prevEsc = if ([string]::IsNullOrEmpty($prev)) { '$null' } else { ConvertTo-PsLiteral $prev }
--                        $undoLines.Add("Set-EnvVarIdempotent -Name $(ConvertTo-PsLiteral $act.name) -Value $prevEsc -Scope $(ConvertTo-PsLiteral $scope)")
--                    }
-+                    $detail = "Scope=$scope Changed=$($r.Changed)"
-                 }
-                 'update_path_replace' {
-                     $scope = if ($act.scope) { [string]$act.scope } else { 'User' }
-                     if ($scope -eq 'Machine' -and -not $isAdmin) { throw "Machine PATH update requires Administrator privileges." }
-                     $raw = [Environment]::GetEnvironmentVariable('Path', $scope)
--                    $bakFile = Join-Path $LogDir "path_backup_${scope}_${ts}.txt"
-+                    $bakFile = Join-Path $LogDir "path_backup_${scope}_${ts}_$idx.txt"
-                     [System.IO.File]::WriteAllText($bakFile, [string]$raw, (New-Object System.Text.UTF8Encoding($false)))
-                     $parts = @($raw -split ';' | Where-Object { $_ -and $_.Trim() -ne '' })
-                     $newParts = New-Object System.Collections.Generic.List[string]
-@@ -187,9 +270,9 @@ try {
-                     }
-                     $joined = $newParts -join ';'
-                     if ($joined -ne $raw) {
-+                        Protect-StorageStep "[Environment]::SetEnvironmentVariable('Path', [System.IO.File]::ReadAllText($(ConvertTo-PsLiteral $bakFile), [System.Text.Encoding]::UTF8), $(ConvertTo-PsLiteral $scope))"
-                         [Environment]::SetEnvironmentVariable('Path', $joined, $scope)
-                         Sync-ProcessEnv
--                        $undoLines.Add("[Environment]::SetEnvironmentVariable('Path', [System.IO.File]::ReadAllText($(ConvertTo-PsLiteral $bakFile), [System.Text.Encoding]::UTF8), $(ConvertTo-PsLiteral $scope))")
-                         $detail = "Updated $scope PATH (backup: $bakFile)"
-                     } else {
-                         $detail = "No change needed in $scope PATH"
-@@ -197,23 +280,18 @@ try {
-                 }
-                 'update_text_replace' {
-                     if (-not (Test-Path -LiteralPath $act.path)) { throw "Config file not found: $($act.path)" }
--                    $bak = "$($act.path).bak_$ts"
-+                    $bak = "$($act.path).bak_${ts}_$idx"
-                     Copy-Item -LiteralPath $act.path -Destination $bak -Force
-                     $origBytes = [System.IO.File]::ReadAllBytes($act.path)
-                     $hasBom = ($origBytes.Length -ge 3 -and $origBytes[0] -eq 0xEF -and $origBytes[1] -eq 0xBB -and $origBytes[2] -eq 0xBF)
-                     $raw = [System.IO.File]::ReadAllText($act.path, [System.Text.Encoding]::UTF8)
-                     $updated = $raw.Replace([string]$act.find, [string]$act.replace)
-+                    Protect-StorageStep "Copy-Item -LiteralPath $(ConvertTo-PsLiteral $bak) -Destination $(ConvertTo-PsLiteral $act.path) -Force"
-                     [System.IO.File]::WriteAllText($act.path, $updated, (New-Object System.Text.UTF8Encoding($hasBom)))
--                    $undoLines.Add("Copy-Item -LiteralPath $(ConvertTo-PsLiteral $bak) -Destination $(ConvertTo-PsLiteral $act.path) -Force")
-                     $detail = "Updated $($act.path) (backup: $bak)"
-                 }
-                 'repair_git_worktrees' {
--                    $r = Repair-GitWorktreesSafe -RepoPath $act.repo -WorktreePaths @($act.worktrees) -OldPrefixPattern ([string]$act.oldPrefixPattern)
--                    if ($r.StaleOldCount -eq 0) {
--                        $detail = "Repaired $($r.TotalCount) worktree(s), StaleOldCount=0"
--                    } else {
--                        $status = 'WARN'; $detail = "StaleOldCount=$($r.StaleOldCount)"
--                    }
-+                    throw 'Git worktree repair is preview-only in this executor until its pointer changes can be rolled back.'
-                 }
-                 default {
-                     $status = 'FAILED'; $detail = "Unsupported action type: $type"
-@@ -227,6 +305,7 @@ try {
-         $color = if ($status -eq 'OK') { 'Green' } elseif ($status -eq 'SKIPPED' -or $status -eq 'WARN') { 'Yellow' } else { 'Red' }
-         Write-Host "  [$status] $detail" -ForegroundColor $color
-         $results += [PSCustomObject]@{ Index = $idx; Type = $type; Status = $status; Detail = $detail }
-+        Write-PlanStepStatus -Directory $stepLogDir -Index $idx -Type $type -Status $status
-     }
- 
-     $afterFree = Get-FixedDriveFreeMap
-@@ -237,19 +316,15 @@ try {
-         }
-     }
- 
--    if ($isRealRun -and $undoLines.Count -gt 5) {
--        # Keep 5-line header, emit rollback commands in reverse (LIFO) order
--        $header = @($undoLines[0..4])
--        $body   = @($undoLines[5..($undoLines.Count - 1)])
--        [array]::Reverse($body)
--        [System.IO.File]::WriteAllLines($undoFile, [string[]]($header + $body), (New-Object System.Text.UTF8Encoding($true)))
--        Write-Host "`nRollback script generated: $undoFile" -ForegroundColor Cyan
--    }
-+    $failed = @($results | Where-Object Status -eq 'FAILED').Count
-+    $completed = @($results | Where-Object Status -in @('OK', 'IRREVERSIBLE')).Count
-+    $overallStatus = if (-not $isRealRun) { 'DRY_RUN' } elseif ($failed -eq 0) { 'SUCCESS' } elseif ($completed -gt 0) { 'PARTIAL_FAILURE' } else { 'FAILED' }
- 
-     $summary = [PSCustomObject]@{
-         Timestamp   = $ts
-         Mode        = $modeLabel
-         PlanName    = $plan.name
-+        Status      = $overallStatus
-         LogFile     = $logFile
-         UndoScript  = $(if ($isRealRun -and (Test-Path -LiteralPath $undoFile)) { $undoFile } else { $null })
-         BeforeFreeGB = $beforeFree
-@@ -265,7 +340,8 @@ try {
-     }
-     Write-Host "  JSON Report : $resultFile"
-     Write-Host "  Full Log    : $logFile"
--    Write-Host "`n=== ALL DONE! You can close this window now. ===" -ForegroundColor Green
-+    Write-Host "`n=== $overallStatus ===" -ForegroundColor $(if ($failed -gt 0) { 'Red' } else { 'Green' })
-+    if ($failed -gt 0) { exit 1 }
- } finally {
-     Stop-Transcript | Out-Null
- }
++                } else {
++                    Assert-StoragePlainPath $held
++                    [IO.File]::Delete($held)
++                }
++            }
++            $step.status = 'IRREVERSIBLE'
++            $item.state = 'purged'
++            $item.purged_bytes = [long]$item.size_bytes
++            $item.residual_size_bytes = 0
++        } else {
++            Set-DesktopRunStopped $run
++            Update-StorageRecoveredSteps $run $manifest $LogDir
++            $laterSteps = if ($index + 1 -lt $run.steps.Count) {
++                @($run.steps[($index + 1)..($run.steps.Count - 1)])
++            } else {
++                @()
++            }
++            if (@($laterSteps | Where-Object {
++                        $_.status -in @('PREPARED', 'APPLIED', 'IRREVERSIBLE_STARTED', 'IRREVERSIBLE', 'UNDO_PREPARED', 'UNDO_CONFLICT')
++                    }).Count) {
++                throw 'UNDO_ORDER_VIOLATION'
++            }
++            if ($step.status -ceq 'UNDO_CONFLICT') { throw 'RESTORE_TARGET_OCCUPIED' }
++            if ($run.rollback.availability -eq 'unknown') { throw 'RUN_STATE_UNVERIFIED' }
++            if ($step.status -notin @('APPLIED', 'UNDO_CONFLICT', 'UNDO_PREPARED')) { throw 'QUARANTINE_ITEM_UNAVAILABLE' }
++            $origPresent = if ($isDir) { [IO.Directory]::Exists($original) } else { [IO.File]::Exists($original) }
++            if ($step.status -ceq 'UNDO_PREPARED' -and -not (Test-Path -LiteralPath $held) -and $origPresent) {
++                try {
++                    Assert-StorageHeldState $evidence $original
++                    $reconciled = $true
++                } catch {}
++            }
++            if (-not $reconciled) {
++                if (Test-Path -LiteralPath $original) { throw 'RESTORE_TARGET_OCCUPIED' }
++                Assert-StorageHeldState $evidence $held
++                $step.status = 'UNDO_PREPARED'
++                Save-StorageRun $manifest $run $step
++                Assert-StoragePlainPath $held
++                Assert-StoragePlainPath $original
++                Move-StorageObject $held $original $isDir
++                try { Assert-StorageHeldState $evidence $original }
++                catch {
++                    Undo-StorageMoveIfVerified $original $held $evidence.item $evidence.item.identity $isDir
++                    throw
++                }
++            }
++            $step.status = 'UNDONE'
++            $item.state = 'restored'
++        }
++
++        $availableAfter = Get-AvailableBytes $original
++        $delta = if (-not $reconciled -and $null -ne $availableBefore -and $null -ne $availableAfter) { $availableAfter - $availableBefore } else { $null }
++        $null = $step.Remove('undo_reason_code')
++        $run.last_quarantine_action = @{ item_id = $ItemId; action = $Action.ToLowerInvariant(); measured_free_bytes_delta = $delta; status = 'SUCCEEDED' }
++        Save-StorageRun $manifest $run $step
++        return Save-StorageResult $OutJson $run 0
++    } catch {
++        $reason = if ($_.Exception.Message -cmatch '^[A-Z_]+$') { $_.Exception.Message } else { 'QUARANTINE_ACTION_FAILED' }
++        $run.last_quarantine_action = @{ item_id = $ItemId; action = $Action.ToLowerInvariant(); status = 'REJECTED'; reason_code = $reason }
++        return Save-StorageResult $OutJson $run 2
++    } finally {
++        if ($lock) { $lock.Dispose() }
++        if ($mutationLock) { $mutationLock.Dispose() }
++    }
++}
++
++exit (Invoke-QuarantineAction)
 diff --git a/scripts/new-admin-task.ps1 b/scripts/new-admin-task.ps1
 index 555560b..784b51f 100644
 --- a/scripts/new-admin-task.ps1
@@ -1558,17 +1743,1045 @@ index a863f7d..2ce9ac8 100644
 +}
 +if ($FailOnWarn -and $warnCount -gt 0) { exit 1 }
 +exit 0
+diff --git a/scripts/storage-audit-json.ps1 b/scripts/storage-audit-json.ps1
+new file mode 100644
+index 0000000..5d1a6db
+--- /dev/null
++++ b/scripts/storage-audit-json.ps1
+@@ -0,0 +1,76 @@
++#requires -Version 7.0
++function Write-StorageAuditJson([string[]]$Drives, [string[]]$CodeRoots, [string]$OutJson) {
++    $volumes = @(foreach ($letter in $Drives) {
++        $letter = $letter.TrimEnd(':\').ToUpperInvariant()
++        $row = [ordered]@{ drive_letter = $letter; total_bytes = $null; available_bytes = $null; collection_status = 'unavailable' }
++        try {
++            if ($letter -cnotmatch '^[A-Z]$') { throw 'Expected a drive letter.' }
++            $drive = [IO.DriveInfo]::new("$($letter):\")
++            if ($drive.DriveType -eq 'Fixed' -and $drive.IsReady) {
++                $total = $drive.TotalSize
++                $available = $drive.AvailableFreeSpace
++                $row.total_bytes = $total
++                $row.available_bytes = $available
++                $row.collection_status = 'measured'
++            }
++        } catch {}
++        $row
++    })
++
++    $findings = [Collections.Generic.List[object]]::new()
++    $coverage = [ordered]@{ volumes = 'measured'; cache_backflow = 'measured'; native_config = 'measured'; git_worktrees = 'measured' }
++    $measured = @($volumes | Where-Object collection_status -eq 'measured').Count
++    if (-not $measured) { $coverage.volumes = 'unavailable' }
++    elseif ($measured -ne $volumes.Count) { $coverage.volumes = 'partial' }
++    $cacheCoverage = 'measured'
++    try {
++        foreach ($hit in @(Get-CacheBackflowReport -MinWarnGB 0.2 -Coverage ([ref]$cacheCoverage))) {
++            $findings.Add(@{
++                type = $hit.Kind.ToLowerInvariant(); severity = 'warning'
++                parameters = @{ name = $hit.Name; path = $hit.Path; size_gib = $hit.GB; env_var = $hit.EnvVar; config_hint = $hit.ConfigHint }
++            })
++        }
++    } catch { $cacheCoverage = 'partial' }
++    $coverage.cache_backflow = $cacheCoverage
++
++    $nativeConfigs = @(try {
++        foreach ($row in @(Get-NativeConfigBackstops -ReportReadErrors)) {
++            if (-not $row.Collected) { $coverage.native_config = 'partial' }
++            if ($row.NeedsBackstop) {
++                $findings.Add(@{ type = 'native_config_missing'; severity = 'warning'; parameters = @{ name = $row.Tool; env_var = $row.EnvVar } })
++            }
++            @{
++                tool = $row.Tool; env_var = $row.EnvVar; config_path = $row.ConfigPath
++                status = if (-not $row.Collected) { 'unknown' } elseif ($row.NeedsBackstop) { 'missing' } elseif ($row.ConfigValue) { 'configured' } else { 'not_detected' }
++            }
++        }
++    } catch { $coverage.native_config = 'partial' })
++
++    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
++    $worktrees = @(if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
++        $coverage.git_worktrees = 'unavailable'
++    } else {
++        foreach ($root in $CodeRoots) {
++            try {
++                foreach ($repo in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction Stop)) {
++                    if (-not $seen.Add($repo.FullName) -or ($repo.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
++                    foreach ($tree in @(Get-GitWorktreesDetailed -RepoPath $repo.FullName)) {
++                        if ($tree.State -eq 'UNREADABLE') { $coverage.git_worktrees = 'partial' }
++                        @{
++                            repository = $tree.RepoName; path = $tree.WinPath; branch = $tree.Branch; status = $tree.State
++                            is_locked = $tree.IsLocked
++                            dirty_files = if ($tree.DirtyFiles -lt 0) { $null } else { $tree.DirtyFiles }
++                        }
++                    }
++                }
++            } catch { $coverage.git_worktrees = 'partial' }
++        }
++    })
++    $report = [ordered]@{
++        schema_version = 1; collected_at = [DateTimeOffset]::UtcNow.ToString('o')
++        volumes = $volumes; coverage = $coverage; findings = $findings.ToArray()
++        native_configs = $nativeConfigs; worktrees = $worktrees
++    }
++    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($OutJson)))
++    Write-AtomicPlanJson $OutJson $report -NoClobber
++}
+diff --git a/scripts/storage-contract.ps1 b/scripts/storage-contract.ps1
+new file mode 100644
+index 0000000..5245384
+--- /dev/null
++++ b/scripts/storage-contract.ps1
+@@ -0,0 +1,835 @@
++﻿#requires -Version 7.0
++# The structured Desktop contract has its own allowlist. The legacy CLI preserves its existing input and behavior.
++
++. (Join-Path $PSScriptRoot 'desktop-run.ps1')
++
++function Read-StorageJson([string]$Path) {
++    return [IO.File]::ReadAllText($Path) | ConvertFrom-Json -AsHashtable
++}
++
++function Get-StorageContractPath([string]$Path, [string]$LogDir) {
++    if ($Path -notmatch '^[A-Za-z]:\\' -or $Path.Substring(2) -match '[:*?"<>|/\x00-\x1f]' -or
++        $Path -match '(?i)(?:^|\\)(?:CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|\\|$)|\.win-dev-ops-quarantine-') {
++        throw 'INVALID_PATH'
++    }
++    foreach ($segment in $Path.Substring(3).Split('\')) {
++        if (-not $segment -or $segment.EndsWith('.') -or $segment.EndsWith(' ')) { throw 'INVALID_PATH' }
++    }
++    $full = [IO.Path]::GetFullPath($Path)
++    $profile = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\')
++    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
++    $inTemp = $temp.StartsWith("$profile\", 'OrdinalIgnoreCase') -and $full.StartsWith("$temp\", 'OrdinalIgnoreCase')
++    $inProfile = $full.StartsWith("$profile\", 'OrdinalIgnoreCase')
++    if (-not $inProfile -or (-not $inTemp -and $full.Substring($profile.Length + 1) -match '(?i)^AppData\\|^NTUSER\.') -or
++        ($inProfile -and $full.Substring($profile.Length + 1) -match '(?:^|\\)\.')) {
++        throw 'PROTECTED_TARGET'
++    }
++    foreach ($root in @($LogDir, $PSScriptRoot)) {
++        $protected = [IO.Path]::GetFullPath($root).TrimEnd('\')
++        if ($full.Equals($protected, 'OrdinalIgnoreCase') -or $full.StartsWith("$protected\", 'OrdinalIgnoreCase') -or
++            $protected.StartsWith("$full\", 'OrdinalIgnoreCase')) {
++            throw 'PROTECTED_TARGET'
++        }
++    }
++    Assert-StoragePlainPath $full
++    return $full
++}
++
++function Assert-StoragePlainPath([string]$Path) {
++    for ($part = $Path; $part; $part = [IO.Path]::GetDirectoryName($part)) {
++        try { $item = Get-Item -LiteralPath $part -Force -ErrorAction Stop }
++        catch [System.Management.Automation.ItemNotFoundException] { continue }
++        if ($null -ne $item -and ($item.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline))) {
++            throw 'REPARSE_POINT'
++        }
++    }
++}
++
++function Open-StorageMutationLock([string]$LogDir) {
++    $lockPath = Join-Path $LogDir 'desktop-storage-mutation.lock'
++    return Open-DesktopWriteLock $lockPath
++}
++
++function Get-StorageObjectIdentity([string]$Path) {
++    Assert-StoragePlainPath $Path
++    if (-not ('WinDevOps.StorageIdentity' -as [type])) {
++        Add-Type -TypeDefinition @'
++using System;
++using System.ComponentModel;
++using System.Runtime.InteropServices;
++using Microsoft.Win32.SafeHandles;
++
++namespace WinDevOps {
++    public static class StorageIdentity {
++        [StructLayout(LayoutKind.Sequential)]
++        private struct FileInfo {
++            public uint Attributes, CreationLow, CreationHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
++            public uint Volume, SizeHigh, SizeLow, LinkCount, IndexHigh, IndexLow;
++        }
++
++        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        private static extern SafeFileHandle CreateFileW(string path, uint access, uint share,
++            IntPtr security, uint disposition, uint flags, IntPtr template);
++
++        [DllImport("kernel32.dll", SetLastError = true)]
++        private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfo info);
++
++        public static string Read(string path) {
++            const uint OpenExisting = 3, ShareAll = 7;
++            const uint BackupSemantics = 0x02000000, OpenReparsePoint = 0x00200000;
++            using (var handle = CreateFileW(path, 0, ShareAll, IntPtr.Zero, OpenExisting,
++                BackupSemantics | OpenReparsePoint, IntPtr.Zero)) {
++                FileInfo info;
++                if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info))
++                    throw new Win32Exception(Marshal.GetLastWin32Error());
++                if ((info.Attributes & 0x1400) != 0 || (info.IndexHigh == 0 && info.IndexLow == 0))
++                    throw new InvalidOperationException("Object identity unavailable");
++                return $"{info.Volume:x8}:{info.IndexHigh:x8}{info.IndexLow:x8}:{info.CreationHigh:x8}{info.CreationLow:x8}";
++            }
++        }
++    }
++}
++'@
++    }
++    return [WinDevOps.StorageIdentity]::Read('\\?\' + $Path)
++}
++
++function Get-StorageSafeCacheDirPath([string]$Path, [string]$LogDir) {
++    if ($Path -notmatch '^[A-Za-z]:\\' -or $Path.Substring(2) -match '[:*?"<>|/\x00-\x1f]' -or
++        $Path -match '(?i)(?:^|\\)(?:CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|\\|$)|\.win-dev-ops-quarantine-') {
++        throw 'INVALID_PATH'
++    }
++    foreach ($segment in $Path.Substring(3).TrimEnd('\').Split('\')) {
++        if (-not $segment -or $segment.EndsWith('.') -or $segment.EndsWith(' ')) { throw 'INVALID_PATH' }
++    }
++    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
++    $localApp = [IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\')
++    if (-not $full.StartsWith("$localApp\", 'OrdinalIgnoreCase')) {
++        throw 'PROTECTED_TARGET'
++    }
++    $rel = $full.Substring($localApp.Length + 1)
++    $allowed = (
++        $rel -match '(?i)^[^\\]+-updater$' -or
++        $rel -match '(?i)^(?:pip\\cache|uv\\cache|npm-cache|pnpm-store|ms-playwright|NuGet\\v3-cache|Yarn\\Cache|CrashDumps|D3DSCache)$' -or
++        $rel -match '(?i)^Temp\\[^\\]+$'
++    )
++    if (-not $allowed -or $rel -match '(?i)^windows-storage-ops(?:\\|$)') {
++        throw 'PROTECTED_TARGET'
++    }
++    foreach ($root in @($LogDir, $PSScriptRoot)) {
++        $protected = [IO.Path]::GetFullPath($root).TrimEnd('\')
++        if ($full.Equals($protected, 'OrdinalIgnoreCase') -or $full.StartsWith("$protected\", 'OrdinalIgnoreCase') -or
++            $protected.StartsWith("$full\", 'OrdinalIgnoreCase')) {
++            throw 'PROTECTED_TARGET'
++        }
++    }
++    Assert-StoragePlainPath $full
++    return $full
++}
++
++function Get-StorageDirState([string]$Path) {
++    Assert-StoragePlainPath $Path
++    if (-not [IO.Directory]::Exists($Path)) { throw 'DIR_UNAVAILABLE' }
++    $dirInfo = [IO.DirectoryInfo]::new($Path)
++    if ($dirInfo.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline)) {
++        throw 'REPARSE_POINT'
++    }
++    try {
++        $total = [long]0
++        $fileCount = 0
++        $maxTicks = [long]$dirInfo.LastWriteTimeUtc.Ticks
++        $lines = [Collections.Generic.List[string]]::new()
++        $stack = [Collections.Generic.Stack[string]]::new()
++        $stack.Push($Path)
++        $prefixLen = $Path.TrimEnd('\').Length + 1
++        while ($stack.Count -gt 0) {
++            $cur = $stack.Pop()
++            Assert-StoragePlainPath $cur
++            foreach ($sub in [IO.Directory]::EnumerateDirectories($cur)) {
++                $di = [IO.DirectoryInfo]::new($sub)
++                if ($di.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline)) { throw 'REPARSE_POINT' }
++                if ($di.LastWriteTimeUtc.Ticks -gt $maxTicks) { $maxTicks = $di.LastWriteTimeUtc.Ticks }
++                $lines.Add("dir|$($sub.Substring($prefixLen))")
++                $stack.Push($sub)
++            }
++            foreach ($file in [IO.Directory]::EnumerateFiles($cur)) {
++                $fi = [IO.FileInfo]::new($file)
++                if ($fi.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline)) { throw 'REPARSE_POINT' }
++                $total += $fi.Length
++                if ($fi.LastWriteTimeUtc.Ticks -gt $maxTicks) { $maxTicks = $fi.LastWriteTimeUtc.Ticks }
++                $relFile = $file.Substring($prefixLen)
++                $content = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
++                $lines.Add("file|$relFile|$($fi.Length)|$($fi.LastWriteTimeUtc.Ticks)|$content")
++                $fileCount++
++            }
++        }
++        $lines.Sort([StringComparer]::Ordinal)
++        $manifestBytes = [Text.Encoding]::UTF8.GetBytes(($lines -join "`n"))
++        $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($manifestBytes)).ToLowerInvariant()
++        return [ordered]@{
++            state = 'present'
++            kind = 'dir'
++            size_bytes = $total
++            modified_ticks = $maxTicks
++            file_count = $fileCount
++            sha256 = $hash
++        }
++    } catch {
++        if ($_.Exception.Message -ceq 'REPARSE_POINT') { throw 'REPARSE_POINT' }
++        throw 'DIR_UNAVAILABLE'
++    }
++}
++
++function Get-StorageFileState([string]$Path) {
++    Assert-StoragePlainPath $Path
++    if (-not [IO.File]::Exists($Path)) { throw 'FILE_UNAVAILABLE' }
++    $item = [IO.FileInfo]::new($Path)
++    if ($item.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline)) {
++        throw 'REPARSE_POINT'
++    }
++    try {
++        return [ordered]@{
++            state = 'present'
++            size_bytes = $item.Length
++            modified_ticks = $item.LastWriteTimeUtc.Ticks
++            sha256 = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
++        }
++    } catch { throw 'FILE_UNAVAILABLE' }
++}
++
++function Save-StorageResult([string]$OutJson, $Result, [int]$Code) {
++    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($OutJson)))
++    Write-AtomicPlanJson -Path $OutJson -Value $Result -NoClobber
++    return $Code
++}
++
++function Assert-StorageResultDestination([string]$Path) {
++    $destination = [IO.Path]::GetFullPath($Path)
++    if (Test-Path -LiteralPath $destination) { throw 'The structured result requires a new output file.' }
++    Assert-StoragePlainPath $destination
++}
++
++function New-StoragePreview([string]$Id, [string]$Hash, [string]$Reason = '') {
++    return [ordered]@{
++        schema_version = 1; domain = 'storage'; preview_id = $Id; plan_sha256 = $Hash
++        approvable = $false; reason_code = $Reason; actions = @()
++    }
++}
++
++function Get-StoragePreviewActions($Plan, [string]$LogDir) {
++    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
++    for ($i = 0; $i -lt $Plan.actions.Count; $i++) {
++        $item = $Plan.actions[$i]
++        $action = [ordered]@{
++            step_id = [string]($i + 1); type = ''; target = ''; before = @{ state = 'unknown' }
++            after = @{ state = 'unknown' }; scope = 'user'; risk = 'unknown'; reversible = $false
++            requires_permanent_confirmation = $false; preconditions = @(); status = 'BLOCKED'; reason_code = ''
++        }
++        try {
++            if ($item -isnot [Collections.IDictionary]) { throw 'INVALID_ACTION' }
++            if ($item.type -is [string]) { $action.type = $item.type }
++            if ($item.path -is [string]) { $action.target = $item.path }
++            if (($item.scope -isnot [string] -or $item.scope -cne 'user') -and $item.Contains('scope')) {
++                if ($item.scope -in @('admin', 'machine')) { $action.scope = 'admin'; throw 'ADMIN_UNAVAILABLE' }
++                throw 'INVALID_SCOPE'
++            }
++            if ($item.type -isnot [string] -or $item.type -cnotin @('remove_file', 'quarantine_cache_dir')) { throw 'UNSUPPORTED_ACTION' }
++            if ($item.path -isnot [string] -or
++                ($item.Contains('description') -and $item.description -isnot [string]) -or
++                ($item.Contains('disposition') -and ($item.disposition -isnot [string] -or $item.disposition -cnotin @('quarantine', 'permanent'))) -or
++                @($item.Keys | Where-Object { $_ -cnotin @('type', 'path', 'scope', 'disposition', 'description') }).Count) {
++                throw 'INVALID_ACTION'
++            }
++            if ($item.type -ceq 'quarantine_cache_dir') {
++                if ($item.disposition -ceq 'permanent') { throw 'INVALID_ACTION' }
++                $action.target = Get-StorageSafeCacheDirPath $item.path $LogDir
++                if (-not $seen.Add($action.target)) { throw 'DUPLICATE_TARGET' }
++                $action.before = Get-StorageDirState $action.target
++                $action.after = @{ state = 'quarantined' }
++                $action.risk = 'reversible'
++                $action.reversible = $true
++                $action.requires_permanent_confirmation = $false
++                $action.preconditions = @(@{ code = 'DIR_FINGERPRINT'; passed = $true })
++                $action.status = 'READY'
++            } else {
++                $action.target = Get-StorageContractPath $item.path $LogDir
++                if (-not $seen.Add($action.target)) { throw 'DUPLICATE_TARGET' }
++                $action.before = Get-StorageFileState $action.target
++                $permanent = $item.disposition -ceq 'permanent'
++                $action.after = @{ state = if ($permanent) { 'deleted' } else { 'quarantined' } }
++                $action.risk = if ($permanent) { 'permanent' } else { 'reversible' }
++                $action.reversible = -not $permanent
++                $action.requires_permanent_confirmation = $permanent
++                $action.preconditions = @(@{ code = 'FILE_FINGERPRINT'; passed = $true })
++                $action.status = 'READY'
++            }
++        } catch {
++            $action.reason_code = if ($_.Exception.Message -cmatch '^[A-Z_]+$') { $_.Exception.Message } else { 'TARGET_UNAVAILABLE' }
++            $action.preconditions = @(@{ code = $action.reason_code; passed = $false })
++        }
++        $action
++    }
++}
++
++function Invoke-StoragePreview([string]$PlanPath, [string]$LogDir, [string]$OutJson, [switch]$Execute) {
++    Assert-StorageResultDestination $OutJson
++    $id = [guid]::NewGuid().ToString('N')
++    $result = New-StoragePreview $id ''
++    if ($Execute) {
++        $result.reason_code = 'SNAPSHOT_REQUIRED'
++        return Save-StorageResult $OutJson $result 2
++    }
++    try {
++        if ([IO.FileInfo]::new($PlanPath).Length -gt 1MB) { throw 'PLAN_TOO_LARGE' }
++        $bytes = [IO.File]::ReadAllBytes($PlanPath)
++        if ($bytes.Length -gt 1MB) { throw 'PLAN_TOO_LARGE' }
++        $result.plan_sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
++        $raw = [Text.UTF8Encoding]::new($false, $true).GetString($bytes).TrimStart([char]0xFEFF)
++        $plan = ConvertFrom-Json -InputObject $raw -AsHashtable
++        if ($plan -isnot [Collections.IDictionary] -or $plan.schema_version -isnot [long]) { throw 'INVALID_PLAN' }
++        if ($plan.schema_version -ne 1) { throw 'UNSUPPORTED_PLAN_VERSION' }
++        if ($plan.actions -isnot [array] -or $plan.actions.Count -lt 1 -or $plan.actions.Count -gt 100) { throw 'INVALID_PLAN' }
++        $result.actions = @(Get-StoragePreviewActions $plan $LogDir)
++        $result.approvable = @($result.actions | Where-Object status -ne 'READY').Count -eq 0
++        if (-not $result.approvable) { throw 'PREFLIGHT_BLOCKED' }
++        $dir = Join-Path $LogDir "desktop-previews/$id"
++        $null = [IO.Directory]::CreateDirectory($dir)
++        [IO.File]::WriteAllBytes((Join-Path $dir 'plan.json'), $bytes)
++        Write-AtomicPlanJson (Join-Path $dir 'preview.json') $result
++        return Save-StorageResult $OutJson $result 0
++    } catch {
++        $result.approvable = $false
++        $result.reason_code = if ($_.Exception.Message -cmatch '^[A-Z_]+$') { $_.Exception.Message } else { 'INVALID_PLAN' }
++        return Save-StorageResult $OutJson $result 2
++    }
++}
++
++function New-StorageRun([string]$Id, [string]$Hash, [string]$Reason, [string]$Status = 'REJECTED') {
++    return [ordered]@{
++        schema_version = 1; run_id = $Id; domain = 'storage'; preview_id = $Id; plan_sha256 = $Hash
++        created_at = [DateTime]::UtcNow.ToString('o'); status = $Status; reason_code = $Reason
++        phases = @([ordered]@{ scope = 'user'; status = 'NOT_RUN' }); steps = @()
++        quarantine_items = @(); rollback = [ordered]@{ availability = 'none' }
++        summary = [ordered]@{ quarantined_bytes = 0; purged_item_bytes = 0 }
++    }
++}
++
++function Set-StorageRollback($Run) {
++    $Run.rollback.availability = Get-DesktopRollbackAvailability $Run.steps
++}
++
++function Update-StorageQuarantineSummary($Run) {
++    $quarantinedBytes = [long]0
++    $purgedBytes = [long]0
++    foreach ($item in @($Run.quarantine_items)) {
++        if ($item.state -eq 'held') {
++            $quarantinedBytes += [long]$item.size_bytes
++        } elseif ($item.state -eq 'purge_interrupted') {
++            $residual = if ($item.Contains('residual_size_bytes')) {
++                [long]$item.residual_size_bytes
++            } else {
++                [long]$item.size_bytes
++            }
++            $quarantinedBytes += $residual
++            if ($item.Contains('purged_bytes')) { $purgedBytes += [long]$item.purged_bytes }
++        } elseif ($item.state -eq 'purged') {
++            $itemPurged = if ($item.Contains('purged_bytes')) {
++                [long]$item.purged_bytes
++            } else {
++                [long]$item.size_bytes
++            }
++            $purgedBytes += $itemPurged
++        }
++    }
++    $Run.summary.quarantined_bytes = $quarantinedBytes
++    $Run.summary.purged_item_bytes = $purgedBytes
++}
++
++function Save-StorageRun([string]$Path, $Run, $Step = $null) {
++    Update-StorageQuarantineSummary $Run
++    Set-StorageRollback $Run
++    Write-AtomicPlanJson $Path $Run
++    if ($null -ne $Step) {
++        [Console]::Out.WriteLine('WIN_DEV_OPS_STEP ' + (@{
++            run_id = $Run.run_id; step_id = $Step.step_id; status = $Step.status
++        } | ConvertTo-Json -Compress))
++        [Console]::Out.Flush()
++    }
++}
++
++function Assert-StorageFingerprint($Action, [string]$LogDir) {
++    if ($Action.type -ceq 'quarantine_cache_dir') {
++        $path = Get-StorageSafeCacheDirPath $Action.target $LogDir
++        $state = Get-StorageDirState $path
++    } else {
++        $path = Get-StorageContractPath $Action.target $LogDir
++        $state = Get-StorageFileState $path
++    }
++    if ($state.sha256 -cne $Action.before.sha256 -or $state.modified_ticks -ne $Action.before.modified_ticks -or
++        $state.size_bytes -ne $Action.before.size_bytes) { throw 'TARGET_CHANGED' }
++}
++
++function Assert-StorageMovedState([string]$Path, $Before, [string]$Identity, [bool]$Directory) {
++    $state = if ($Directory) { Get-StorageDirState $Path } else { Get-StorageFileState $Path }
++    if ($state.sha256 -cne $Before.sha256 -or $state.size_bytes -ne $Before.size_bytes -or
++        ($Identity -and (Get-StorageObjectIdentity $Path) -cne $Identity)) {
++        throw 'TARGET_CHANGED'
++    }
++}
++
++function Move-StorageObject([string]$From, [string]$To, [bool]$Directory) {
++    Assert-StoragePlainPath $From
++    Assert-StoragePlainPath $To
++    if ($Directory) { [IO.Directory]::Move($From, $To) } else { [IO.File]::Move($From, $To) }
++}
++
++function Undo-StorageMoveIfVerified(
++    [string]$From, [string]$To, $Before, [string]$Identity, [bool]$Directory
++) {
++    if (-not (Test-Path -LiteralPath $From -ErrorAction Stop) -or
++        (Test-Path -LiteralPath $To -ErrorAction Stop)) { return }
++    try {
++        Assert-StorageMovedState $From $Before $Identity $Directory
++        Move-StorageObject $From $To $Directory
++    } catch {}
++}
++
++function Remove-StorageVerifiedFile([string]$Path, $Before) {
++    $identity = Get-StorageObjectIdentity $Path
++    $tombstone = Join-Path ([IO.Path]::GetDirectoryName($Path)) ('.win-dev-ops-delete-' + [guid]::NewGuid().ToString('N'))
++    Move-StorageObject $Path $tombstone $false
++    try {
++        $state = Get-StorageFileState $tombstone
++        if ($state.sha256 -cne $Before.sha256 -or $state.size_bytes -ne $Before.size_bytes -or
++            (Get-StorageObjectIdentity $tombstone) -cne $identity) {
++            throw 'TARGET_CHANGED'
++        }
++        [IO.File]::Delete($tombstone)
++    } catch {
++        Undo-StorageMoveIfVerified $tombstone $Path $Before $identity $false
++        throw
++    }
++}
++
++function Get-HeldCacheDirectoryInventory([string]$Directory) {
++    Assert-StoragePlainPath $Directory
++    if (-not [IO.Directory]::Exists($Directory)) { throw 'QUARANTINE_CHANGED' }
++    $root = [IO.Path]::GetFullPath($Directory).TrimEnd('\')
++    $entries = [Collections.Generic.List[object]]::new()
++    $stack = [Collections.Generic.Stack[string]]::new()
++    $stack.Push($root)
++    while ($stack.Count -gt 0) {
++        $current = $stack.Pop()
++        Assert-StoragePlainPath $current
++        foreach ($subdirectory in [IO.Directory]::EnumerateDirectories($current)) {
++            Assert-StoragePlainPath $subdirectory
++            $info = [IO.DirectoryInfo]::new($subdirectory)
++            if ($info.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline)) {
++                throw 'REPARSE_POINT'
++            }
++            $entries.Add([ordered]@{
++                relative_path = [IO.Path]::GetRelativePath($root, $subdirectory)
++                kind = 'dir'
++                identity = Get-StorageObjectIdentity $subdirectory
++            })
++            $stack.Push($subdirectory)
++        }
++        foreach ($file in [IO.Directory]::EnumerateFiles($current)) {
++            $state = Get-StorageFileState $file
++            $entries.Add([ordered]@{
++                relative_path = [IO.Path]::GetRelativePath($root, $file)
++                kind = 'file'
++                size_bytes = $state.size_bytes
++                sha256 = $state.sha256
++                identity = Get-StorageObjectIdentity $file
++            })
++        }
++    }
++    return @($entries | Sort-Object relative_path)
++}
++
++function Get-HeldCacheInventoryMap($Inventory) {
++    $expected = @{}
++    foreach ($entry in @($Inventory)) {
++        if ($entry -isnot [Collections.IDictionary] -or $entry.relative_path -isnot [string] -or
++            $entry.kind -cnotin @('dir', 'file') -or $entry.identity -isnot [string]) {
++            throw 'UNDO_RECORD_INVALID'
++        }
++        if ($expected.ContainsKey($entry.relative_path)) { throw 'UNDO_RECORD_INVALID' }
++        $expected[$entry.relative_path] = $entry
++    }
++    return $expected
++}
++
++function Assert-HeldCacheDirectoryInventory([string]$Directory, [string]$Identity, $Inventory) {
++    if (-not $Identity -or (Get-StorageObjectIdentity $Directory) -cne $Identity) { throw 'QUARANTINE_CHANGED' }
++    $expected = Get-HeldCacheInventoryMap $Inventory
++    foreach ($entry in @(Get-HeldCacheDirectoryInventory $Directory)) {
++        if (-not $expected.ContainsKey($entry.relative_path)) { throw 'QUARANTINE_CHANGED' }
++        $original = $expected[$entry.relative_path]
++        if ($entry.kind -cne $original.kind -or $entry.identity -cne $original.identity -or
++            ($entry.kind -eq 'file' -and
++                ($entry.size_bytes -ne $original.size_bytes -or $entry.sha256 -cne $original.sha256))) {
++            throw 'QUARANTINE_CHANGED'
++        }
++    }
++}
++
++function Assert-StoragePreviewMatches($Recorded, $Fresh) {
++    if ($Recorded.Count -ne $Fresh.Count) { throw 'TARGET_CHANGED' }
++    for ($i = 0; $i -lt $Fresh.Count; $i++) {
++        $a = $Recorded[$i]
++        $b = $Fresh[$i]
++        if ($a.status -cne 'READY' -or $b.status -cne 'READY' -or
++            $a.step_id -cne $b.step_id -or $a.target -cne $b.target -or $a.type -cne $b.type -or
++            $a.scope -cne $b.scope -or $a.risk -cne $b.risk -or $a.reversible -cne $b.reversible -or
++            $a.requires_permanent_confirmation -cne $b.requires_permanent_confirmation -or $a.after.state -cne $b.after.state -or
++            $a.before.state -cne $b.before.state -or $a.before.size_bytes -cne $b.before.size_bytes -or
++            $a.before.modified_ticks -cne $b.before.modified_ticks -or $a.before.sha256 -cne $b.before.sha256) {
++            throw 'TARGET_CHANGED'
++        }
++    }
++}
++
++function Invoke-StorageApprovedPlan(
++    [string]$PreviewId, [string]$PlanSha256, [string]$LogDir, [string]$OutJson,
++    [switch]$Execute, [switch]$ConfirmedByUser, [switch]$ConfirmPermanentDeletion
++) {
++    Assert-StorageResultDestination $OutJson
++    $validId = $PreviewId -cmatch '^[0-9a-f]{32}$'
++    $run = New-StorageRun $(if ($validId) { $PreviewId } else { '' }) '' 'APPROVAL_REQUIRED'
++    if (-not $validId -or $PlanSha256 -cnotmatch '^[0-9a-f]{64}$' -or -not ($Execute -and $ConfirmedByUser)) {
++        return Save-StorageResult $OutJson $run 2
++    }
++    $run.plan_sha256 = $PlanSha256
++    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
++    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
++        $run.reason_code = 'USER_CONTEXT_REQUIRED'
++        return Save-StorageResult $OutJson $run 2
++    }
++    $dir = Join-Path $LogDir "desktop-previews/$PreviewId"
++    $files = Get-DesktopRunFiles $LogDir $PreviewId
++    $manifestPath = $files.manifest
++    $lock = $null
++    $mutationLock = $null
++    try {
++        $run.reason_code = 'PREVIEW_UNAVAILABLE'
++        if (-not [IO.Directory]::Exists($dir)) { return Save-StorageResult $OutJson $run 2 }
++        Assert-StoragePlainPath $manifestPath
++        Assert-StoragePlainPath (Join-Path $dir 'preview.json')
++        Assert-StoragePlainPath (Join-Path $dir 'plan.json')
++        $mutationLock = Open-StorageMutationLock $LogDir
++        $lock = Open-DesktopWriteLock $files.lock
++        Assert-DesktopApprovalUnused $files
++        $preview = Read-StorageJson (Join-Path $dir 'preview.json')
++        if ($preview.schema_version -ne 1) { throw 'UNSUPPORTED_PREVIEW_VERSION' }
++        $snapshotPath = Join-Path $dir 'plan.json'
++        $bytes = [IO.File]::ReadAllBytes($snapshotPath)
++        $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
++        if (-not $preview.approvable -or $preview.preview_id -cne $PreviewId -or
++            $actual -cne $PlanSha256 -or $preview.plan_sha256 -cne $PlanSha256) { throw 'SNAPSHOT_MISMATCH' }
++        $plan = [Text.UTF8Encoding]::new($false, $true).GetString($bytes).TrimStart([char]0xFEFF) | ConvertFrom-Json -AsHashtable
++        $fresh = @(Get-StoragePreviewActions $plan $LogDir)
++        Assert-StoragePreviewMatches $preview.actions $fresh
++        if (-not $ConfirmPermanentDeletion -and @($fresh | Where-Object requires_permanent_confirmation).Count) {
++            throw 'PERMANENT_CONFIRMATION_REQUIRED'
++        }
++
++        $run = New-StorageRun $PreviewId $PlanSha256 '' 'RUNNING'
++        $run.approval = @{ preview_id = $PreviewId; plan_sha256 = $PlanSha256; permanent_confirmed = $ConfirmPermanentDeletion.IsPresent }
++        $run.phases[0].status = 'RUNNING'
++        $run.steps = @($fresh | ForEach-Object {
++            [ordered]@{ step_id = $_.step_id; type = $_.type; scope = 'user'; status = 'NOT_RUN'; reversible = $_.reversible }
++        })
++        $runDir = [IO.Path]::GetDirectoryName($manifestPath)
++        Start-DesktopRun $files $run
++        $null = [IO.Directory]::CreateDirectory((Join-Path $runDir 'undo'))
++        for ($i = 0; $i -lt $fresh.Count; $i++) {
++            $action = $fresh[$i]
++            $step = $run.steps[$i]
++            try { Assert-StorageFingerprint $action $LogDir }
++            catch {
++                $step.status = 'FAILED'; $step.reason_code = 'TARGET_CHANGED'
++                Save-StorageRun $manifestPath $run $step
++                break
++            }
++            $step.target = $action.target
++            if ($action.reversible) {
++                $id = [guid]::NewGuid().ToString('N')
++                $hold = Join-Path ([IO.Path]::GetDirectoryName($action.target)) ".win-dev-ops-quarantine-$id"
++                $isDirAction = $action.type -ceq 'quarantine_cache_dir'
++                $item = [ordered]@{
++                    id = $id; step_id = $step.step_id; size_bytes = $action.before.size_bytes
++                    eligible_for_purge_at = [DateTime]::UtcNow.AddDays(7).ToString('o')
++                    state = 'prepared'; original_path = $action.target; quarantine_path = $hold
++                    sha256 = $action.before.sha256
++                    identity = Get-StorageObjectIdentity $action.target
++                }
++                if ($isDirAction) { $item.kind = 'dir' }
++                $run.quarantine_items += $item
++                $step.undo_ref = 'undo/step-{0:D4}.json' -f ($i + 1)
++                Write-AtomicPlanJson (Join-Path $runDir $step.undo_ref) @{
++                    schema_version = 1; run_id = $run.run_id; scope = 'user'; item = $item
++                } -NoClobber
++                $step.status = 'PREPARED'
++            } else {
++                $step.status = 'IRREVERSIBLE_STARTED'
++            }
++            Save-StorageRun $manifestPath $run $step
++            try {
++                Assert-StorageFingerprint $action $LogDir
++                if ($action.reversible) {
++                    if ((Get-StorageObjectIdentity $action.target) -cne $item.identity) { throw 'TARGET_CHANGED' }
++                    if ($action.type -ceq 'quarantine_cache_dir') {
++                        Move-StorageObject $action.target $hold $true
++                    } else {
++                        Move-StorageObject $action.target $hold $false
++                    }
++                    try { Assert-StorageMovedState $hold $action.before $item.identity $isDirAction }
++                    catch {
++                        Undo-StorageMoveIfVerified $hold $action.target $action.before $item.identity $isDirAction
++                        throw
++                    }
++                    $item.state = 'held'
++                    $step.status = 'APPLIED'
++                    $run.summary.quarantined_bytes += $item.size_bytes
++                } else {
++                    # Claim the object first so a same-path replacement is verified before deletion.
++                    Remove-StorageVerifiedFile $action.target $action.before
++                    $step.status = 'IRREVERSIBLE'
++                    $run.summary.purged_item_bytes += $action.before.size_bytes
++                }
++            } catch {
++                $step.reason_code = if ($_.Exception.Message -cmatch '^[A-Z_]+$') { $_.Exception.Message } else { 'WRITE_FAILED' }
++                Save-StorageRun $manifestPath $run $step
++                break
++            }
++            Save-StorageRun $manifestPath $run $step
++        }
++        $finished = @($run.steps | Where-Object status -in @('APPLIED', 'IRREVERSIBLE')).Count
++        if ($finished -eq $fresh.Count) {
++            $run.phases[0].status = 'SUCCEEDED'
++        } elseif ($run.rollback.availability -eq 'unknown') {
++            $run.phases[0].status = 'INTERRUPTED'; $run.reason_code = 'RECONCILIATION_REQUIRED'
++        } else {
++            $run.phases[0].status = 'FAILED'
++            $run.reason_code = 'STEP_FAILED'
++        }
++        $run.status = Get-PlanRunOutcome $run.phases $run.steps
++        Save-StorageRun $manifestPath $run
++        return Save-StorageResult $OutJson $run $(if ($run.status -eq 'SUCCEEDED') { 0 } else { 1 })
++    } catch {
++        if ($run.status -eq 'RUNNING') {
++            $run.status = 'INTERRUPTED'; $run.reason_code = 'RECONCILIATION_REQUIRED'
++            $run.phases[0].status = 'INTERRUPTED'
++            Set-StorageRollback $run
++        } else {
++            $run.reason_code = if ($_.Exception.Message -cmatch '^[A-Z_]+$') { $_.Exception.Message } else { 'PREVIEW_UNAVAILABLE' }
++        }
++        return Save-StorageResult $OutJson $run 2
++    } finally {
++        if ($lock) { $lock.Dispose() }
++        if ($mutationLock) { $mutationLock.Dispose() }
++    }
++}
++
++function Get-StorageUndoEvidence($Run, [int]$Index, [string]$Manifest, [string]$LogDir) {
++    $step = $Run.steps[$Index]
++    $items = @($Run.quarantine_items | Where-Object step_id -ceq $step.step_id)
++    $reference = 'undo/step-{0:D4}.json' -f ($Index + 1)
++    if ($items.Count -ne 1 -or $step.scope -cne 'user' -or $step.undo_ref -cne $reference) { throw 'UNDO_RECORD_INVALID' }
++    $item = $items[0]
++    if ($item.id -cnotmatch '^[0-9a-f]{32}$') { throw 'UNDO_RECORD_INVALID' }
++    $record = Read-DesktopRunJson (Join-Path ([IO.Path]::GetDirectoryName($Manifest)) $reference)
++    if ($record.schema_version -ne 1 -or $record.run_id -cne $Run.run_id -or $record.scope -cne 'user') { throw 'UNDO_RECORD_INVALID' }
++    foreach ($key in @('step_id', 'id', 'sha256', 'original_path', 'quarantine_path', 'identity', 'size_bytes')) {
++        if ($record.item[$key] -cne $item[$key]) { throw 'UNDO_RECORD_INVALID' }
++    }
++    $directory = $step.type -ceq 'quarantine_cache_dir'
++    $original = if ($directory) { Get-StorageSafeCacheDirPath $item.original_path $LogDir } else { Get-StorageContractPath $item.original_path $LogDir }
++    $held = Join-Path ([IO.Path]::GetDirectoryName($original)) ".win-dev-ops-quarantine-$($item.id)"
++    if ($held -cne $item.quarantine_path) { throw 'UNDO_RECORD_INVALID' }
++    Assert-StoragePlainPath $held
++    return @{ item = $item; directory = $directory; original = $original; held = $held }
++}
++
++function Assert-StorageHeldState($Evidence, [string]$Path) {
++    $state = if ($Evidence.directory) { Get-StorageDirState $Path } else { Get-StorageFileState $Path }
++    if ($state.sha256 -cne $Evidence.item.sha256 -or
++        ($Evidence.item.identity -and (Get-StorageObjectIdentity $Path) -cne $Evidence.item.identity)) {
++        throw 'QUARANTINE_CHANGED'
++    }
++}
++
++function Update-StorageRecoveredSteps($Run, [string]$Manifest, [string]$LogDir) {
++    $unverified = $false
++    for ($i = 0; $i -lt $Run.steps.Count; $i++) {
++        $step = $Run.steps[$i]
++        if (-not $step.reversible -or $step.status -cnotin @('PREPARED', 'UNDO_PREPARED', 'APPLIED', 'UNDO_CONFLICT')) { continue }
++        try {
++            $evidence = Get-StorageUndoEvidence $Run $i $Manifest $LogDir
++            $originalExists = Test-Path -LiteralPath $evidence.original -ErrorAction Stop
++            $heldExists = Test-Path -LiteralPath $evidence.held -ErrorAction Stop
++            if ($step.status -ceq 'APPLIED') {
++                if ($originalExists -and $heldExists) {
++                    $step.status = 'UNDO_CONFLICT'
++                    $step.undo_reason_code = 'RESTORE_TARGET_OCCUPIED'
++                    $unverified = $true
++                    continue
++                }
++                if ($originalExists -or -not $heldExists) { $unverified = $true; continue }
++                Assert-StorageHeldState $evidence $evidence.held
++                $evidence.item.state = 'held'
++                continue
++            }
++            if ($step.status -ceq 'UNDO_CONFLICT') {
++                if ($originalExists -and $heldExists) { $unverified = $true; continue }
++                if (-not $originalExists -and -not $heldExists) { $unverified = $true; continue }
++                if ($heldExists) {
++                    Assert-StorageHeldState $evidence $evidence.held
++                    $step.status = 'APPLIED'
++                    $evidence.item.state = 'held'
++                } else {
++                    Assert-StorageHeldState $evidence $evidence.original
++                    $step.status = 'UNDONE'
++                    $evidence.item.state = 'restored'
++                }
++                $null = $step.Remove('undo_reason_code')
++                continue
++            }
++            if (-not $evidence.item.identity) { $unverified = $true; continue } # Old prepared records lack object identity.
++            if ($originalExists -eq $heldExists) { $unverified = $true; continue }
++            if ($heldExists) {
++                Assert-StorageHeldState $evidence $evidence.held
++                $step.status = 'APPLIED'
++                $evidence.item.state = 'held'
++            } elseif ($step.status -ceq 'UNDO_PREPARED') {
++                Assert-StorageHeldState $evidence $evidence.original
++                $step.status = 'UNDONE'
++                $evidence.item.state = 'restored'
++            } else {
++                Assert-StorageHeldState $evidence $evidence.original
++                $step.status = 'FAILED'
++                $evidence.item.state = 'not_applied'
++            }
++            $null = $step.Remove('undo_reason_code')
++        } catch {
++            $unverified = $true
++        }
++    }
++    foreach ($item in @($Run.quarantine_items | Where-Object state -eq 'purge_interrupted')) {
++        try {
++            $indices = @(for ($i = 0; $i -lt $Run.steps.Count; $i++) {
++                if ($Run.steps[$i].step_id -ceq $item.step_id) { $i }
++            })
++            if ($indices.Count -ne 1) { throw 'UNDO_RECORD_INVALID' }
++            $evidence = Get-StorageUndoEvidence $Run $indices[0] $Manifest $LogDir
++            $heldExists = Test-Path -LiteralPath $evidence.held -ErrorAction Stop
++            if (-not $heldExists) {
++                $residual = [long]0
++            } elseif ($evidence.directory) {
++                if (-not $item.Contains('purge_identity') -or -not $item.Contains('purge_inventory')) {
++                    throw 'PURGE_EVIDENCE_MISSING'
++                }
++                Assert-HeldCacheDirectoryInventory $evidence.held $item.purge_identity $item.purge_inventory
++                $residual = Get-HeldByteCount $evidence.held $true
++            } else {
++                Assert-StorageHeldState $evidence $evidence.held
++                $residual = [long]([IO.FileInfo]::new($evidence.held)).Length
++            }
++            $item.residual_size_bytes = $residual
++            $item.purged_bytes = [Math]::Max([long]0, [long]$item.size_bytes - $residual)
++        } catch {
++            $unverified = $true
++        }
++    }
++    Update-StorageQuarantineSummary $Run
++    Set-StorageRollback $Run
++    if ($unverified) {
++        Set-DesktopRunUnverified $Run
++    } elseif ($Run.Contains('observation')) {
++        $null = $Run.Remove('observation')
++    }
++}
++
++function Invoke-StorageRecordedUndo([string]$RunId, [string]$LogDir, [string]$OutJson, [switch]$ReadOnly) {
++    Assert-StorageResultDestination $OutJson
++    if ($RunId -cnotmatch '^[0-9a-f]{32}$') {
++        return Save-StorageResult $OutJson (New-StorageRun '' '' 'INVALID_RUN_ID') 2
++    }
++    $files = Get-DesktopRunFiles $LogDir $RunId
++    $lock = $null
++    $mutationLock = $null
++    try {
++        if ($ReadOnly) {
++            $view = Get-DesktopRunView $files 'storage' $RunId ${function:New-StorageRun} {
++                param($Run, $Manifest)
++                if (@($Run.steps | Where-Object scope -eq 'admin').Count -eq 0) {
++                    Update-StorageRecoveredSteps $Run $Manifest $LogDir
++                }
++            }
++            return Save-StorageResult $OutJson $view 0
++        }
++        $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
++        if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'USER_CONTEXT_REQUIRED' }
++        $mutationLock = Open-StorageMutationLock $LogDir
++        $run = Read-DesktopRunJson $files.manifest
++        if ($run.schema_version -ne 1) { return Save-StorageResult $OutJson $run 2 }
++        $lock = Open-DesktopWriteLock (Get-DesktopRunLockPath $files $run) -Existing
++        $run = Read-DesktopRunJson $files.manifest
++        Assert-DesktopRecordedRun $files $run 'storage' $RunId
++        if (@($run.steps | Where-Object scope -ne 'user').Count) { throw 'UNDO_RECORD_INVALID' }
++        Set-DesktopRunStopped $run
++        Update-StorageRecoveredSteps $run $files.manifest $LogDir
++        if ($run.rollback.availability -eq 'unknown') {
++            $run.undo_status = 'NEEDS_ATTENTION'
++            return Save-StorageResult $OutJson $run 1
++        }
++        $run.undo_status = 'RUNNING'
++        Save-StorageRun $files.manifest $run
++        $conflict = $false
++        foreach ($i in @(Get-PlanUndoOrder $run.steps)) {
++            $step = $run.steps[$i]
++            try {
++                $evidence = Get-StorageUndoEvidence $run $i $files.manifest $LogDir
++                if (Test-Path -LiteralPath $evidence.original -ErrorAction Stop) { throw 'RESTORE_TARGET_OCCUPIED' }
++                Assert-StorageHeldState $evidence $evidence.held
++                $step.status = 'UNDO_PREPARED'
++                Save-StorageRun $files.manifest $run $step
++                Assert-StoragePlainPath $evidence.original
++                Assert-StorageHeldState $evidence $evidence.held
++                Move-StorageObject $evidence.held $evidence.original $evidence.directory
++                try { Assert-StorageHeldState $evidence $evidence.original }
++                catch {
++                    Undo-StorageMoveIfVerified $evidence.original $evidence.held $evidence.item $evidence.item.identity $evidence.directory
++                    throw
++                }
++                $step.status = 'UNDONE'
++                $evidence.item.state = 'restored'
++                $run.summary.quarantined_bytes -= $evidence.item.size_bytes
++                $null = $step.Remove('undo_reason_code')
++            } catch {
++                if ($step.status -ne 'UNDO_PREPARED') { $step.status = 'UNDO_CONFLICT' }
++                $step.undo_reason_code = if ($_.Exception.Message -cmatch '^[A-Z_]+$') { $_.Exception.Message } else { 'RESTORE_FAILED' }
++                $conflict = $true
++            }
++            Save-StorageRun $files.manifest $run $step
++            if ($conflict) { break }
++        }
++        $run.undo_status = if ($conflict) { 'NEEDS_ATTENTION' } else { 'SUCCEEDED' }
++        Save-StorageRun $files.manifest $run
++        return Save-StorageResult $OutJson $run $(if ($conflict) { 1 } else { 0 })
++    } catch {
++        $reason = if ($_.Exception.Message -cmatch '^[A-Z_]+$') { $_.Exception.Message } else { 'RUN_UNAVAILABLE' }
++        if ($ReadOnly) {
++            $observation = if ($reason -ceq 'RUN_ACTIVE') { 'ACTIVE' } else { 'NEEDS_VERIFICATION' }
++            $view = New-DesktopRunFallback $files 'storage' $RunId ${function:New-StorageRun} $reason $observation
++            return Save-StorageResult $OutJson $view 0
++        }
++        $observation = if ($reason -ceq 'RUN_ACTIVE') { 'ACTIVE' } else { 'NEEDS_VERIFICATION' }
++        return Save-StorageResult $OutJson (New-DesktopRunFallback $files 'storage' $RunId ${function:New-StorageRun} $reason $observation) 2
++    } finally {
++        if ($lock) { $lock.Dispose() }
++        if ($mutationLock) { $mutationLock.Dispose() }
++    }
++}
+diff --git a/scripts/undo-storage-run.ps1 b/scripts/undo-storage-run.ps1
+new file mode 100644
+index 0000000..0010a57
+--- /dev/null
++++ b/scripts/undo-storage-run.ps1
+@@ -0,0 +1,12 @@
++#requires -Version 7.0
++[CmdletBinding()]
++param(
++    [Parameter(Mandatory)][string]$RunId,
++    [Parameter(Mandatory)][string]$OutJson,
++    [string]$LogDir = (Join-Path $env:LOCALAPPDATA 'windows-storage-ops\logs'),
++    [switch]$ReadOnly
++)
++$ErrorActionPreference = 'Stop'
++. (Join-Path $PSScriptRoot 'plan-journal.ps1')
++. (Join-Path $PSScriptRoot 'storage-contract.ps1')
++exit (Invoke-StorageRecordedUndo -RunId $RunId -OutJson $OutJson -LogDir $LogDir -ReadOnly:$ReadOnly)
+diff --git a/scripts/verify-skill.ps1 b/scripts/verify-skill.ps1
+index fc46c7e..06f51f2 100644
+--- a/scripts/verify-skill.ps1
++++ b/scripts/verify-skill.ps1
+@@ -114,19 +114,19 @@ try {
+     # 4a. Auth gate must block (exit 2) -- expect stderr under Continue
+     $prevEap = $ErrorActionPreference
+     $ErrorActionPreference = 'Continue'
+-    $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -Execute -LogDir $logDir 2>&1
++    $null = & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -Execute -LogDir $logDir 2>&1
+     $authCode = $LASTEXITCODE
+     $ErrorActionPreference = $prevEap
+     if ($authCode -ne 2) { throw "Auth gate returned $authCode instead of 2" }
+ 
+     # 4b. Dry-run must not mutate
+-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -LogDir $logDir 2>&1 | Out-Null
++    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -LogDir $logDir 2>&1 | Out-Null
+     if (-not (Test-Path -LiteralPath (Join-Path $srcDir "data.txt")) -or (Test-Path -LiteralPath $dstDir) -or -not (Test-Path "$sbx\junk_with_junction\stale.tmp") -or ($null -ne [Environment]::GetEnvironmentVariable($tmpEnv, 'User'))) {
+         throw "Dry-run mutated files or env!"
+     }
+ 
+     # 4c. Authorized execute must mutate, preserve junction target (/XJ), preserve no-BOM, set env, & emit log/json/undo
+-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -Execute -ConfirmedByUser -LogDir $logDir 2>&1 | Out-Null
++    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -Execute -ConfirmedByUser -LogDir $logDir 2>&1 | Out-Null
+     $undo = Get-ChildItem $logDir -Filter "undo_*.ps1" | Select-Object -First 1
+     $resJson = Get-ChildItem $logDir -Filter "result_*.json" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+     if ((Test-Path -LiteralPath $srcDir) -or -not (Test-Path -LiteralPath (Join-Path $dstDir "data.txt")) -or -not $undo -or -not $resJson) {
+@@ -148,7 +148,7 @@ try {
+     }
+ 
+     # 4d. Undo must restore dollar-path moved dir, no-BOM config, & remove newly created env var ($null)
+-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $undo.FullName 2>&1 | Out-Null
++    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $undo.FullName 2>&1 | Out-Null
+     if (-not (Test-Path -LiteralPath (Join-Path $srcDir "data.txt")) -or (Test-Path -LiteralPath $dstDir) -or ([System.IO.File]::ReadAllText("$sbx\app.ini", [System.Text.Encoding]::UTF8).Trim() -ne "path=C:\Old")) {
+         throw "Undo failed to restore directory or config state!"
+     }
 diff --git a/scripts/safe-fs.ps1 b/scripts/safe-fs.ps1
-index 5bc7e13bd21f529e6ba1c97530cee68f8c09a7bd..da64623c8ad04414c8c61578fdc22bdc918702fc 100644
+index 5bc7e13..c0b1870 100644
 --- a/scripts/safe-fs.ps1
 +++ b/scripts/safe-fs.ps1
-@@ -149,26 +149,44 @@ function Remove-LongPathDir {
+@@ -1,4 +1,4 @@
+-﻿#requires -Version 5.1
++#requires -Version 5.1
+ <#
+ .SYNOPSIS
+     Safe Windows PowerShell 5.1 file, process, env, git-worktree, and console primitives (v2).
+@@ -99,9 +99,43 @@ function Move-DirAtomic {
+     }
+ }
+ 
++function Assert-StorageDeletionPath {
++    param([Parameter(Mandatory = $true)][string]$Path)
++    $candidate = if ($Path.StartsWith('\\?\')) { $Path.Substring(4) } else { $Path }
++    if ($candidate -notmatch '^[A-Za-z]:\\[^\\]' -or $candidate.Substring(2) -match '[:*?"<>|/\x00-\x1f]') {
++        throw 'Protected or invalid deletion target.'
++    }
++    foreach ($segment in $candidate.Substring(3).TrimEnd('\').Split('\')) {
++        if (-not $segment -or $segment -match '(?i)[. ]$|~\d+(?:\.[^.]+)?$|^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)') {
++            throw 'Protected or invalid deletion target.'
++        }
++    }
++    $full = [IO.Path]::GetFullPath($candidate).TrimEnd('\')
++    $profile = [Environment]::GetFolderPath('UserProfile').TrimEnd('\')
++    $protectedTrees = @($env:windir, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432, $env:ProgramData)
++    foreach ($tree in $protectedTrees) {
++        if (-not $tree) { continue }
++        $protected = $tree.TrimEnd('\')
++        if ($full.Equals($protected, 'OrdinalIgnoreCase') -or $full.StartsWith("$protected\", 'OrdinalIgnoreCase') -or
++            $protected.StartsWith("$full\", 'OrdinalIgnoreCase')) {
++            throw 'Protected deletion target.'
++        }
++    }
++    if ($profile -and ($full.Equals($profile, 'OrdinalIgnoreCase') -or $profile.StartsWith("$full\", 'OrdinalIgnoreCase'))) {
++        throw 'Protected deletion target.'
++    }
++    for ($parent = [IO.Path]::GetDirectoryName($full); $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
++        try { $item = Get-Item -LiteralPath $parent -Force -ErrorAction Stop }
++        catch [System.Management.Automation.ItemNotFoundException] { continue }
++        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Deletion through a reparse point is blocked.' }
++    }
++    return $full
++}
++
+ function Remove-LongPathDir {
+     <# Safely deletes deep trees (>260 char MAX_PATH) without ever traversing Directory Junctions or symlinks. #>
+     param([Parameter(Mandatory = $true)][string]$Path)
++    $Path = Assert-StorageDeletionPath $Path
+     if (-not (Test-Path -LiteralPath $Path)) { return $true }
+     $cleanPath = $Path.TrimEnd('\')
+     $item = Get-Item -LiteralPath $cleanPath -Force -ErrorAction SilentlyContinue
+@@ -149,26 +183,45 @@ function Remove-LongPathDir {
  }
  
  function Remove-FilesBestEffort {
 -    <# Deletes unlocked files inside a live cache directory without aborting the entire subtree on a single lock. #>
 +    <# Deletes unlocked files inside a live cache directory without aborting on active locks or traversing ReparsePoints/Junctions. #>
      param([Parameter(Mandatory = $true)][string]$Directory)
++    $Directory = Assert-StorageDeletionPath $Directory
      $deleted = 0; $locked = 0
      if (-not (Test-Path -LiteralPath $Directory)) {
          return [PSCustomObject]@{ Deleted = 0; Locked = 0 }
@@ -1619,7 +2832,7 @@ index 5bc7e13bd21f529e6ba1c97530cee68f8c09a7bd..da64623c8ad04414c8c61578fdc22bdc
      return [PSCustomObject]@{ Deleted = $deleted; Locked = $locked }
  }
  
-@@ -229,13 +247,24 @@ function Repair-GitWorktreesSafe {
+@@ -229,13 +282,24 @@ function Repair-GitWorktreesSafe {
  
  function Get-DirStatsFast {
      <# Multi-threaded native NTFS size + file count via robocopy /L /XJ (supports en-US & zh-CN). #>
@@ -1647,7 +2860,7 @@ index 5bc7e13bd21f529e6ba1c97530cee68f8c09a7bd..da64623c8ad04414c8c61578fdc22bdc
      }
      return [PSCustomObject]@{
          Path  = $Path
-@@ -244,3 +273,314 @@ function Get-DirStatsFast {
+@@ -244,3 +308,314 @@ function Get-DirStatsFast {
          Bytes = $bytes
      }
  }
@@ -1962,573 +3175,344 @@ index 5bc7e13bd21f529e6ba1c97530cee68f8c09a7bd..da64623c8ad04414c8c61578fdc22bdc
 +    }
 +    return @($found.ToArray() | Sort-Object GB -Descending)
 +}
-diff --git a/scripts/storage-audit-json.ps1 b/scripts/storage-audit-json.ps1
-new file mode 100644
-index 0000000000000000000000000000000000000000..5d1a6dbbd25413fef7c9c15f6336dcdbd0db84a9
---- /dev/null
-+++ b/scripts/storage-audit-json.ps1
-@@ -0,0 +1,76 @@
-+#requires -Version 7.0
-+function Write-StorageAuditJson([string[]]$Drives, [string[]]$CodeRoots, [string]$OutJson) {
-+    $volumes = @(foreach ($letter in $Drives) {
-+        $letter = $letter.TrimEnd(':\').ToUpperInvariant()
-+        $row = [ordered]@{ drive_letter = $letter; total_bytes = $null; available_bytes = $null; collection_status = 'unavailable' }
-+        try {
-+            if ($letter -cnotmatch '^[A-Z]$') { throw 'Expected a drive letter.' }
-+            $drive = [IO.DriveInfo]::new("$($letter):\")
-+            if ($drive.DriveType -eq 'Fixed' -and $drive.IsReady) {
-+                $total = $drive.TotalSize
-+                $available = $drive.AvailableFreeSpace
-+                $row.total_bytes = $total
-+                $row.available_bytes = $available
-+                $row.collection_status = 'measured'
-+            }
-+        } catch {}
-+        $row
-+    })
-+
-+    $findings = [Collections.Generic.List[object]]::new()
-+    $coverage = [ordered]@{ volumes = 'measured'; cache_backflow = 'measured'; native_config = 'measured'; git_worktrees = 'measured' }
-+    $measured = @($volumes | Where-Object collection_status -eq 'measured').Count
-+    if (-not $measured) { $coverage.volumes = 'unavailable' }
-+    elseif ($measured -ne $volumes.Count) { $coverage.volumes = 'partial' }
-+    $cacheCoverage = 'measured'
-+    try {
-+        foreach ($hit in @(Get-CacheBackflowReport -MinWarnGB 0.2 -Coverage ([ref]$cacheCoverage))) {
-+            $findings.Add(@{
-+                type = $hit.Kind.ToLowerInvariant(); severity = 'warning'
-+                parameters = @{ name = $hit.Name; path = $hit.Path; size_gib = $hit.GB; env_var = $hit.EnvVar; config_hint = $hit.ConfigHint }
-+            })
-+        }
-+    } catch { $cacheCoverage = 'partial' }
-+    $coverage.cache_backflow = $cacheCoverage
-+
-+    $nativeConfigs = @(try {
-+        foreach ($row in @(Get-NativeConfigBackstops -ReportReadErrors)) {
-+            if (-not $row.Collected) { $coverage.native_config = 'partial' }
-+            if ($row.NeedsBackstop) {
-+                $findings.Add(@{ type = 'native_config_missing'; severity = 'warning'; parameters = @{ name = $row.Tool; env_var = $row.EnvVar } })
-+            }
-+            @{
-+                tool = $row.Tool; env_var = $row.EnvVar; config_path = $row.ConfigPath
-+                status = if (-not $row.Collected) { 'unknown' } elseif ($row.NeedsBackstop) { 'missing' } elseif ($row.ConfigValue) { 'configured' } else { 'not_detected' }
-+            }
-+        }
-+    } catch { $coverage.native_config = 'partial' })
-+
-+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-+    $worktrees = @(if (-not (Get-Command git.exe -ErrorAction SilentlyContinue)) {
-+        $coverage.git_worktrees = 'unavailable'
-+    } else {
-+        foreach ($root in $CodeRoots) {
-+            try {
-+                foreach ($repo in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction Stop)) {
-+                    if (-not $seen.Add($repo.FullName) -or ($repo.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
-+                    foreach ($tree in @(Get-GitWorktreesDetailed -RepoPath $repo.FullName)) {
-+                        if ($tree.State -eq 'UNREADABLE') { $coverage.git_worktrees = 'partial' }
-+                        @{
-+                            repository = $tree.RepoName; path = $tree.WinPath; branch = $tree.Branch; status = $tree.State
-+                            is_locked = $tree.IsLocked
-+                            dirty_files = if ($tree.DirtyFiles -lt 0) { $null } else { $tree.DirtyFiles }
-+                        }
-+                    }
-+                }
-+            } catch { $coverage.git_worktrees = 'partial' }
-+        }
-+    })
-+    $report = [ordered]@{
-+        schema_version = 1; collected_at = [DateTimeOffset]::UtcNow.ToString('o')
-+        volumes = $volumes; coverage = $coverage; findings = $findings.ToArray()
-+        native_configs = $nativeConfigs; worktrees = $worktrees
-+    }
-+    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($OutJson)))
-+    Write-AtomicPlanJson $OutJson $report -NoClobber
-+}
-diff --git a/scripts/storage-contract.ps1 b/scripts/storage-contract.ps1
-new file mode 100644
-index 0000000000000000000000000000000000000000..fc1f00b25cc2f5a5fbbed45272d11da81b0aae62
---- /dev/null
-+++ b/scripts/storage-contract.ps1
-@@ -0,0 +1,428 @@
-+#requires -Version 7.0
-+# The structured Desktop contract has its own allowlist. The legacy CLI preserves its existing input and behavior.
-+
-+function Read-StorageJson([string]$Path) {
-+    return [IO.File]::ReadAllText($Path) | ConvertFrom-Json -AsHashtable
-+}
-+
-+function Get-StorageContractPath([string]$Path, [string]$LogDir) {
-+    if ($Path -notmatch '^[A-Za-z]:\\' -or $Path.Substring(2) -match '[:*?"<>|/\x00-\x1f]' -or
-+        $Path -match '(?i)(?:^|\\)(?:CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|\\|$)|\.win-dev-ops-quarantine-') {
-+        throw 'INVALID_PATH'
-+    }
-+    foreach ($segment in $Path.Substring(3).Split('\')) {
-+        if (-not $segment -or $segment.EndsWith('.') -or $segment.EndsWith(' ')) { throw 'INVALID_PATH' }
-+    }
-+    $full = [IO.Path]::GetFullPath($Path)
-+    $profile = [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\')
-+    $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
-+    $inTemp = $temp.StartsWith("$profile\", 'OrdinalIgnoreCase') -and $full.StartsWith("$temp\", 'OrdinalIgnoreCase')
-+    $inProfile = $full.StartsWith("$profile\", 'OrdinalIgnoreCase')
-+    if (-not $inProfile -or (-not $inTemp -and $full.Substring($profile.Length + 1) -match '(?i)^AppData\\|^NTUSER\.') -or
-+        ($inProfile -and $full.Substring($profile.Length + 1) -match '(?:^|\\)\.')) {
-+        throw 'PROTECTED_TARGET'
-+    }
-+    foreach ($root in @($LogDir, $PSScriptRoot)) {
-+        if ($full.StartsWith(([IO.Path]::GetFullPath($root).TrimEnd('\') + '\'), 'OrdinalIgnoreCase')) {
-+            throw 'PROTECTED_TARGET'
-+        }
-+    }
-+    Assert-StoragePlainPath $full
-+    return $full
-+}
-+
-+function Assert-StoragePlainPath([string]$Path) {
-+    for ($part = $Path; $part; $part = [IO.Path]::GetDirectoryName($part)) {
-+        $item = Get-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
-+        if ($null -ne $item -and ($item.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline))) {
-+            throw 'REPARSE_POINT'
-+        }
-+    }
-+}
-+
-+function Get-StorageFileState([string]$Path) {
-+    if (-not [IO.File]::Exists($Path)) { throw 'FILE_UNAVAILABLE' }
-+    $item = [IO.FileInfo]::new($Path)
-+    if ($item.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline)) {
-+        throw 'REPARSE_POINT'
-+    }
-+    try {
-+        return [ordered]@{
-+            state = 'present'
-+            size_bytes = $item.Length
-+            modified_ticks = $item.LastWriteTimeUtc.Ticks
-+            sha256 = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
-+        }
-+    } catch { throw 'FILE_UNAVAILABLE' }
-+}
-+
-+function Save-StorageResult([string]$OutJson, $Result, [int]$Code) {
-+    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($OutJson)))
-+    Write-AtomicPlanJson -Path $OutJson -Value $Result -NoClobber
-+    return $Code
-+}
-+
-+function Assert-StorageResultDestination([string]$Path) {
-+    $destination = [IO.Path]::GetFullPath($Path)
-+    if (Test-Path -LiteralPath $destination) { throw 'The structured result requires a new output file.' }
-+    Assert-StoragePlainPath $destination
-+}
-+
-+function New-StoragePreview([string]$Id, [string]$Hash, [string]$Reason = '') {
-+    return [ordered]@{
-+        schema_version = 1; domain = 'storage'; preview_id = $Id; plan_sha256 = $Hash
-+        approvable = $false; reason_code = $Reason; actions = @()
-+    }
-+}
-+
-+function Get-StoragePreviewActions($Plan, [string]$LogDir) {
-+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-+    for ($i = 0; $i -lt $Plan.actions.Count; $i++) {
-+        $item = $Plan.actions[$i]
-+        $action = [ordered]@{
-+            step_id = [string]($i + 1); type = ''; target = ''; before = @{ state = 'unknown' }
-+            after = @{ state = 'unknown' }; scope = 'user'; risk = 'unknown'; reversible = $false
-+            requires_permanent_confirmation = $false; preconditions = @(); status = 'BLOCKED'; reason_code = ''
-+        }
-+        try {
-+            if ($item -isnot [Collections.IDictionary]) { throw 'INVALID_ACTION' }
-+            if ($item.type -is [string]) { $action.type = $item.type }
-+            if ($item.path -is [string]) { $action.target = $item.path }
-+            if (($item.scope -isnot [string] -or $item.scope -cne 'user') -and $item.Contains('scope')) {
-+                if ($item.scope -in @('admin', 'machine')) { $action.scope = 'admin'; throw 'ADMIN_UNAVAILABLE' }
-+                throw 'INVALID_SCOPE'
-+            }
-+            if ($item.type -isnot [string] -or $item.type -cne 'remove_file') { throw 'UNSUPPORTED_ACTION' }
-+            if ($item.path -isnot [string] -or
-+                ($item.Contains('description') -and $item.description -isnot [string]) -or
-+                ($item.Contains('disposition') -and ($item.disposition -isnot [string] -or $item.disposition -cnotin @('quarantine', 'permanent'))) -or
-+                @($item.Keys | Where-Object { $_ -cnotin @('type', 'path', 'scope', 'disposition', 'description') }).Count) {
-+                throw 'INVALID_ACTION'
-+            }
-+            $action.target = Get-StorageContractPath $item.path $LogDir
-+            if (-not $seen.Add($action.target)) { throw 'DUPLICATE_TARGET' }
-+            $action.before = Get-StorageFileState $action.target
-+            $permanent = $item.disposition -ceq 'permanent'
-+            $action.after = @{ state = if ($permanent) { 'deleted' } else { 'quarantined' } }
-+            $action.risk = if ($permanent) { 'permanent' } else { 'reversible' }
-+            $action.reversible = -not $permanent
-+            $action.requires_permanent_confirmation = $permanent
-+            $action.preconditions = @(@{ code = 'FILE_FINGERPRINT'; passed = $true })
-+            $action.status = 'READY'
-+        } catch {
-+            $action.reason_code = if ($_.Exception.Message -cmatch '^[A-Z_]+$') { $_.Exception.Message } else { 'TARGET_UNAVAILABLE' }
-+            $action.preconditions = @(@{ code = $action.reason_code; passed = $false })
-+        }
-+        $action
-+    }
-+}
-+
-+function Invoke-StoragePreview([string]$PlanPath, [string]$LogDir, [string]$OutJson, [switch]$Execute) {
-+    Assert-StorageResultDestination $OutJson
-+    $id = [guid]::NewGuid().ToString('N')
-+    $result = New-StoragePreview $id ''
-+    if ($Execute) {
-+        $result.reason_code = 'SNAPSHOT_REQUIRED'
-+        return Save-StorageResult $OutJson $result 2
-+    }
-+    try {
-+        if ([IO.FileInfo]::new($PlanPath).Length -gt 1MB) { throw 'PLAN_TOO_LARGE' }
-+        $bytes = [IO.File]::ReadAllBytes($PlanPath)
-+        if ($bytes.Length -gt 1MB) { throw 'PLAN_TOO_LARGE' }
-+        $result.plan_sha256 = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-+        $raw = [Text.UTF8Encoding]::new($false, $true).GetString($bytes).TrimStart([char]0xFEFF)
-+        $plan = ConvertFrom-Json -InputObject $raw -AsHashtable
-+        if ($plan -isnot [Collections.IDictionary] -or $plan.schema_version -isnot [long]) { throw 'INVALID_PLAN' }
-+        if ($plan.schema_version -ne 1) { throw 'UNSUPPORTED_PLAN_VERSION' }
-+        if ($plan.actions -isnot [array] -or $plan.actions.Count -lt 1 -or $plan.actions.Count -gt 100) { throw 'INVALID_PLAN' }
-+        $result.actions = @(Get-StoragePreviewActions $plan $LogDir)
-+        $result.approvable = @($result.actions | Where-Object status -ne 'READY').Count -eq 0
-+        if (-not $result.approvable) { throw 'PREFLIGHT_BLOCKED' }
-+        $dir = Join-Path $LogDir "desktop-previews/$id"
-+        $null = [IO.Directory]::CreateDirectory($dir)
-+        [IO.File]::WriteAllBytes((Join-Path $dir 'plan.json'), $bytes)
-+        Write-AtomicPlanJson (Join-Path $dir 'preview.json') $result
-+        return Save-StorageResult $OutJson $result 0
-+    } catch {
-+        $result.approvable = $false
-+        $result.reason_code = if ($_.Exception.Message -cmatch '^[A-Z_]+$') { $_.Exception.Message } else { 'INVALID_PLAN' }
-+        return Save-StorageResult $OutJson $result 2
-+    }
-+}
-+
-+function New-StorageRun([string]$Id, [string]$Hash, [string]$Reason, [string]$Status = 'REJECTED') {
-+    return [ordered]@{
-+        schema_version = 1; run_id = $Id; domain = 'storage'; preview_id = $Id; plan_sha256 = $Hash
-+        created_at = [DateTime]::UtcNow.ToString('o'); status = $Status; reason_code = $Reason
-+        phases = @([ordered]@{ scope = 'user'; status = 'NOT_RUN' }); steps = @()
-+        quarantine_items = @(); rollback = [ordered]@{ availability = 'none' }
-+        summary = [ordered]@{ quarantined_bytes = 0; purged_item_bytes = 0 }
-+    }
-+}
-+
-+function Set-StorageRollback($Run) {
-+    if (@($Run.steps | Where-Object status -in @('PREPARED', 'UNDO_PREPARED', 'IRREVERSIBLE_STARTED')).Count) {
-+        $Run.rollback.availability = 'unknown'
-+        return
-+    }
-+    $reversible = @($Run.steps | Where-Object status -in @('APPLIED', 'UNDO_CONFLICT')).Count
-+    $irreversible = @($Run.steps | Where-Object status -eq 'IRREVERSIBLE').Count
-+    $Run.rollback.availability = if (-not $reversible) { 'none' } elseif ($irreversible) { 'partial' } else { 'full' }
-+}
-+
-+function Save-StorageRun([string]$Path, $Run, $Step = $null) {
-+    Set-StorageRollback $Run
-+    Write-AtomicPlanJson $Path $Run
-+    if ($null -ne $Step) {
-+        [Console]::Out.WriteLine('WIN_DEV_OPS_STEP ' + (@{
-+            run_id = $Run.run_id; step_id = $Step.step_id; status = $Step.status
-+        } | ConvertTo-Json -Compress))
-+        [Console]::Out.Flush()
-+    }
-+}
-+
-+function Assert-StorageFingerprint($Action, [string]$LogDir) {
-+    $path = Get-StorageContractPath $Action.target $LogDir
-+    $state = Get-StorageFileState $path
-+    if ($state.sha256 -cne $Action.before.sha256 -or $state.modified_ticks -ne $Action.before.modified_ticks -or
-+        $state.size_bytes -ne $Action.before.size_bytes) { throw 'TARGET_CHANGED' }
-+}
-+
-+function Assert-StoragePreviewMatches($Recorded, $Fresh) {
-+    if ($Recorded.Count -ne $Fresh.Count) { throw 'TARGET_CHANGED' }
-+    for ($i = 0; $i -lt $Fresh.Count; $i++) {
-+        $a = $Recorded[$i]
-+        $b = $Fresh[$i]
-+        if ($a.status -cne 'READY' -or $b.status -cne 'READY' -or
-+            $a.step_id -cne $b.step_id -or $a.target -cne $b.target -or $a.type -cne $b.type -or
-+            $a.scope -cne $b.scope -or $a.risk -cne $b.risk -or $a.reversible -cne $b.reversible -or
-+            $a.requires_permanent_confirmation -cne $b.requires_permanent_confirmation -or $a.after.state -cne $b.after.state -or
-+            $a.before.state -cne $b.before.state -or $a.before.size_bytes -cne $b.before.size_bytes -or
-+            $a.before.modified_ticks -cne $b.before.modified_ticks -or $a.before.sha256 -cne $b.before.sha256) {
-+            throw 'TARGET_CHANGED'
-+        }
-+    }
-+}
-+
-+function Invoke-StorageApprovedPlan(
-+    [string]$PreviewId, [string]$PlanSha256, [string]$LogDir, [string]$OutJson,
-+    [switch]$Execute, [switch]$ConfirmedByUser, [switch]$ConfirmPermanentDeletion
-+) {
-+    Assert-StorageResultDestination $OutJson
-+    $validId = $PreviewId -cmatch '^[0-9a-f]{32}$'
-+    $run = New-StorageRun $(if ($validId) { $PreviewId } else { '' }) '' 'APPROVAL_REQUIRED'
-+    if (-not $validId -or $PlanSha256 -cnotmatch '^[0-9a-f]{64}$' -or -not ($Execute -and $ConfirmedByUser)) {
-+        return Save-StorageResult $OutJson $run 2
-+    }
-+    $run.plan_sha256 = $PlanSha256
-+    $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
-+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-+        $run.reason_code = 'USER_CONTEXT_REQUIRED'
-+        return Save-StorageResult $OutJson $run 2
-+    }
-+    $dir = Join-Path $LogDir "desktop-previews/$PreviewId"
-+    $manifestPath = Join-Path $LogDir "desktop-runs/$PreviewId/run-manifest.json"
-+    $lock = $null
-+    try {
-+        $run.reason_code = 'PREVIEW_UNAVAILABLE'
-+        if (-not [IO.Directory]::Exists($dir)) { return Save-StorageResult $OutJson $run 2 }
-+        try { $lock = [IO.File]::Open((Join-Path $dir 'approval.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
-+        catch {
-+            $run.reason_code = 'RUN_ACTIVE'
-+            return Save-StorageResult $OutJson $run 2
-+        }
-+        if ([IO.File]::Exists($manifestPath)) {
-+            $run.reason_code = 'ALREADY_SUBMITTED'
-+            return Save-StorageResult $OutJson $run 2
-+        }
-+        $preview = Read-StorageJson (Join-Path $dir 'preview.json')
-+        if ($preview.schema_version -ne 1) { throw 'UNSUPPORTED_PREVIEW_VERSION' }
-+        $snapshotPath = Join-Path $dir 'plan.json'
-+        $bytes = [IO.File]::ReadAllBytes($snapshotPath)
-+        $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
-+        if (-not $preview.approvable -or $preview.preview_id -cne $PreviewId -or
-+            $actual -cne $PlanSha256 -or $preview.plan_sha256 -cne $PlanSha256) { throw 'SNAPSHOT_MISMATCH' }
-+        $plan = [Text.UTF8Encoding]::new($false, $true).GetString($bytes).TrimStart([char]0xFEFF) | ConvertFrom-Json -AsHashtable
-+        $fresh = @(Get-StoragePreviewActions $plan $LogDir)
-+        Assert-StoragePreviewMatches $preview.actions $fresh
-+        if (-not $ConfirmPermanentDeletion -and @($fresh | Where-Object requires_permanent_confirmation).Count) {
-+            throw 'PERMANENT_CONFIRMATION_REQUIRED'
-+        }
-+
-+        $run = New-StorageRun $PreviewId $PlanSha256 '' 'RUNNING'
-+        $run.approval = @{ preview_id = $PreviewId; plan_sha256 = $PlanSha256; permanent_confirmed = $ConfirmPermanentDeletion.IsPresent }
-+        $run.phases[0].status = 'RUNNING'
-+        $run.steps = @($fresh | ForEach-Object {
-+            [ordered]@{ step_id = $_.step_id; type = $_.type; scope = 'user'; status = 'NOT_RUN'; reversible = $_.reversible }
-+        })
-+        $runDir = [IO.Path]::GetDirectoryName($manifestPath)
-+        $null = [IO.Directory]::CreateDirectory((Join-Path $runDir 'undo'))
-+        Save-StorageRun $manifestPath $run
-+        for ($i = 0; $i -lt $fresh.Count; $i++) {
-+            $action = $fresh[$i]
-+            $step = $run.steps[$i]
-+            try { Assert-StorageFingerprint $action $LogDir }
-+            catch {
-+                $step.status = 'FAILED'; $step.reason_code = 'TARGET_CHANGED'
-+                Save-StorageRun $manifestPath $run $step
-+                break
-+            }
-+            $step.target = $action.target
-+            if ($action.reversible) {
-+                $id = [guid]::NewGuid().ToString('N')
-+                $hold = Join-Path ([IO.Path]::GetDirectoryName($action.target)) ".win-dev-ops-quarantine-$id"
-+                $item = [ordered]@{
-+                    id = $id; step_id = $step.step_id; size_bytes = $action.before.size_bytes
-+                    eligible_for_purge_at = [DateTime]::UtcNow.AddDays(7).ToString('o')
-+                    state = 'prepared'; original_path = $action.target; quarantine_path = $hold
-+                    sha256 = $action.before.sha256
-+                }
-+                $run.quarantine_items += $item
-+                $step.undo_ref = 'undo/step-{0:D4}.json' -f ($i + 1)
-+                Write-AtomicPlanJson (Join-Path $runDir $step.undo_ref) @{
-+                    schema_version = 1; run_id = $run.run_id; scope = 'user'; item = $item
-+                } -NoClobber
-+                $step.status = 'PREPARED'
-+            } else {
-+                $step.status = 'IRREVERSIBLE_STARTED'
-+            }
-+            Save-StorageRun $manifestPath $run $step
-+            try {
-+                if ($action.reversible) {
-+                    [IO.File]::Move($action.target, $hold)
-+                    $item.state = 'held'
-+                    $step.status = 'APPLIED'
-+                    $run.summary.quarantined_bytes += $item.size_bytes
-+                } else {
-+                    # Remove-Item fails on an absent file instead of recording a phantom deletion.
-+                    Remove-Item -LiteralPath $action.target -ErrorAction Stop
-+                    $step.status = 'IRREVERSIBLE'
-+                    $run.summary.purged_item_bytes += $action.before.size_bytes
-+                }
-+            } catch {
-+                $step.reason_code = 'WRITE_FAILED'
-+                if ([IO.File]::Exists($action.target) -and (-not $action.reversible -or -not [IO.File]::Exists($hold))) {
-+                    $step.status = 'FAILED'
-+                    if ($action.reversible) { $item.state = 'not_applied' }
-+                }
-+                Save-StorageRun $manifestPath $run $step
-+                break
-+            }
-+            Save-StorageRun $manifestPath $run $step
-+        }
-+        $finished = @($run.steps | Where-Object status -in @('APPLIED', 'IRREVERSIBLE')).Count
-+        if ($finished -eq $fresh.Count) {
-+            $run.phases[0].status = 'SUCCEEDED'
-+        } elseif ($run.rollback.availability -eq 'unknown') {
-+            $run.phases[0].status = 'INTERRUPTED'; $run.reason_code = 'RECONCILIATION_REQUIRED'
-+        } else {
-+            $run.phases[0].status = 'FAILED'
-+            $run.reason_code = 'STEP_FAILED'
-+        }
-+        $run.status = Get-PlanRunOutcome $run.phases $run.steps
-+        Save-StorageRun $manifestPath $run
-+        return Save-StorageResult $OutJson $run $(if ($run.status -eq 'SUCCEEDED') { 0 } else { 1 })
-+    } catch {
-+        if ($run.status -eq 'RUNNING') {
-+            $run.status = 'INTERRUPTED'; $run.reason_code = 'RECONCILIATION_REQUIRED'
-+            $run.phases[0].status = 'INTERRUPTED'
-+            Set-StorageRollback $run
-+        } else {
-+            $run.reason_code = if ($_.Exception.Message -cmatch '^[A-Z_]+$') { $_.Exception.Message } else { 'PREVIEW_UNAVAILABLE' }
-+        }
-+        return Save-StorageResult $OutJson $run 2
-+    } finally {
-+        if ($lock) { $lock.Dispose() }
-+    }
-+}
-+
-+function Invoke-StorageRecordedUndo([string]$RunId, [string]$LogDir, [string]$OutJson, [switch]$ReadOnly) {
-+    Assert-StorageResultDestination $OutJson
-+    if ($RunId -cnotmatch '^[0-9a-f]{32}$') {
-+        return Save-StorageResult $OutJson (New-StorageRun '' '' 'INVALID_RUN_ID') 2
-+    }
-+    $path = Join-Path $LogDir "desktop-runs/$RunId/run-manifest.json"
-+    if (-not [IO.File]::Exists($path)) {
-+        return Save-StorageResult $OutJson (New-StorageRun $RunId '' 'RUN_UNAVAILABLE') 2
-+    }
-+    $lockPath = Join-Path $LogDir "desktop-previews/$RunId/approval.lock"
-+    $lock = $null
-+    try {
-+        try { $lock = [IO.File]::Open($lockPath, 'Open', 'ReadWrite', 'None') } catch {}
-+        $run = Read-StorageJson $path
-+        if ($run.schema_version -ne 1) {
-+            return Save-StorageResult $OutJson $run $(if ($ReadOnly) { 0 } else { 2 })
-+        }
-+        if ($run.run_id -cne $RunId -or $run.preview_id -cne $RunId -or $run.domain -cne 'storage') {
-+            return Save-StorageResult $OutJson (New-StorageRun $RunId '' 'RUN_RECORD_INVALID') 2
-+        }
-+        if (-not $lock) {
-+            if ($ReadOnly) {
-+                if ($run.status -eq 'RUNNING' -and -not [IO.File]::Exists($lockPath)) {
-+                    $run.status = 'INTERRUPTED'; $run.reason_code = 'RECONCILIATION_REQUIRED'
-+                    $run.phases[0].status = 'INTERRUPTED'
-+                    $run.rollback.availability = 'unknown'
-+                }
-+                return Save-StorageResult $OutJson $run 0
-+            }
-+            return Save-StorageResult $OutJson (New-StorageRun $RunId $run.plan_sha256 'RUN_ACTIVE_OR_LOCK_MISSING') 2
-+        }
-+        if ($run.status -eq 'RUNNING') {
-+            $run.status = 'INTERRUPTED'; $run.reason_code = 'RECONCILIATION_REQUIRED'
-+            $run.phases[0].status = 'INTERRUPTED'
-+        }
-+        if ($ReadOnly) { return Save-StorageResult $OutJson $run 0 }
-+
-+        $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
-+        if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-+            return Save-StorageResult $OutJson (New-StorageRun $RunId $run.plan_sha256 'USER_CONTEXT_REQUIRED') 2
-+        }
-+        $conflicts = 0
-+        foreach ($i in @(Get-PlanUndoOrder $run.steps)) {
-+            $step = $run.steps[$i]
-+            if ($step.scope -cne 'user') { continue }
-+            $item = $run.quarantine_items | Where-Object step_id -eq $step.step_id | Select-Object -First 1
-+            $wasPrepared = $step.status -ceq 'UNDO_PREPARED'
-+            try {
-+                $reference = 'undo/step-{0:D4}.json' -f ($i + 1)
-+                if ($step.undo_ref -cne $reference) { throw 'UNDO_RECORD_INVALID' }
-+                $record = Read-StorageJson (Join-Path ([IO.Path]::GetDirectoryName($path)) $reference)
-+                if ($null -eq $item -or $item.id -cnotmatch '^[0-9a-f]{32}$') { throw 'UNDO_RECORD_INVALID' }
-+                if ($record.schema_version -ne 1 -or $record.run_id -cne $RunId -or $record.scope -cne 'user' -or
-+                    $record.item.step_id -cne $step.step_id -or $item.id -cne $record.item.id -or $item.sha256 -cne $record.item.sha256 -or
-+                    $item.original_path -cne $record.item.original_path -or $item.quarantine_path -cne $record.item.quarantine_path) {
-+                    throw 'UNDO_RECORD_INVALID'
-+                }
-+                $original = Get-StorageContractPath $item.original_path $LogDir
-+                $held = Join-Path ([IO.Path]::GetDirectoryName($original)) ".win-dev-ops-quarantine-$($item.id)"
-+                if ($held -cne $item.quarantine_path) { throw 'UNDO_RECORD_INVALID' }
-+                Assert-StoragePlainPath $held
-+                if ($wasPrepared -and -not [IO.File]::Exists($held) -and
-+                    (Get-StorageFileState $original).sha256 -ceq $item.sha256) {
-+                    $step.status = 'UNDONE'
-+                } else {
-+                    if (Test-Path -LiteralPath $original) { throw 'RESTORE_TARGET_OCCUPIED' }
-+                    if ((Get-StorageFileState $held).sha256 -cne $item.sha256) { throw 'QUARANTINE_CHANGED' }
-+                    $step.status = 'UNDO_PREPARED'
-+                    Save-StorageRun $path $run $step
-+                    [IO.File]::Move($held, $original)
-+                    $step.status = 'UNDONE'
-+                }
-+                $item.state = 'restored'
-+                $run.summary.quarantined_bytes -= $item.size_bytes
-+                $null = $step.Remove('undo_reason_code')
-+            } catch {
-+                if (-not $wasPrepared) { $step.status = 'UNDO_CONFLICT' }
-+                $step.undo_reason_code = if ($_.Exception.Message -cmatch '^[A-Z_]+$') { $_.Exception.Message } else { 'RESTORE_FAILED' }
-+                $conflicts++
-+            }
-+            Save-StorageRun $path $run $step
-+        }
-+        Set-StorageRollback $run
-+        $run.undo_status = if ($conflicts -or $run.rollback.availability -eq 'unknown') { 'NEEDS_ATTENTION' } else { 'SUCCEEDED' }
-+        Save-StorageRun $path $run
-+        return Save-StorageResult $OutJson $run $(if ($run.undo_status -eq 'SUCCEEDED') { 0 } else { 1 })
-+    } finally {
-+        if ($lock) { $lock.Dispose() }
-+    }
-+}
-diff --git a/scripts/undo-storage-run.ps1 b/scripts/undo-storage-run.ps1
-new file mode 100644
-index 0000000000000000000000000000000000000000..0010a57895747a262b244feab9ca80b5f2c2803f
---- /dev/null
-+++ b/scripts/undo-storage-run.ps1
-@@ -0,0 +1,12 @@
-+#requires -Version 7.0
-+[CmdletBinding()]
-+param(
-+    [Parameter(Mandatory)][string]$RunId,
-+    [Parameter(Mandatory)][string]$OutJson,
-+    [string]$LogDir = (Join-Path $env:LOCALAPPDATA 'windows-storage-ops\logs'),
-+    [switch]$ReadOnly
-+)
+diff --git a/scripts/invoke-storage-plan.ps1 b/scripts/invoke-storage-plan.ps1
+index a3165b3..9bcb53b 100644
+--- a/scripts/invoke-storage-plan.ps1
++++ b/scripts/invoke-storage-plan.ps1
+@@ -7,15 +7,31 @@
+     - Records full Start-Transcript log + JSON summary + auto-generated undo_<ts>.ps1 rollback script.
+     - Uses safe-fs.ps1 atomic primitives and rstrtmgr.dll lock diagnostics on any access failure.
+ #>
++[CmdletBinding(DefaultParameterSetName = 'Legacy')]
+ param(
+-    [Parameter(Mandatory = $true)][string]$PlanPath,
++    [Parameter(Mandatory, Position = 0, ParameterSetName = 'Legacy')]
++    [Parameter(Mandatory, ParameterSetName = 'Preview')][string]$PlanPath,
++    [Parameter(Mandatory, ParameterSetName = 'Apply')][string]$PreviewId,
++    [Parameter(ParameterSetName = 'Apply')][string]$PlanSha256,
++    [Parameter(Mandatory, ParameterSetName = 'Preview')]
++    [Parameter(Mandatory, ParameterSetName = 'Apply')][string]$OutJson,
+     [switch]$Execute,
+     [switch]$ConfirmedByUser,
++    [switch]$ConfirmPermanentDeletion,
+     [string]$LogDir = (Join-Path $env:LOCALAPPDATA "windows-storage-ops\logs")
+ )
+ 
+-$ErrorActionPreference = 'Continue'
 +$ErrorActionPreference = 'Stop'
-+. (Join-Path $PSScriptRoot 'plan-journal.ps1')
-+. (Join-Path $PSScriptRoot 'storage-contract.ps1')
-+exit (Invoke-StorageRecordedUndo -RunId $RunId -OutJson $OutJson -LogDir $LogDir -ReadOnly:$ReadOnly)
-diff --git a/scripts/verify-skill.ps1 b/scripts/verify-skill.ps1
-index fc46c7e..06f51f2 100644
---- a/scripts/verify-skill.ps1
-+++ b/scripts/verify-skill.ps1
-@@ -114,19 +114,19 @@ try {
-     # 4a. Auth gate must block (exit 2) -- expect stderr under Continue
-     $prevEap = $ErrorActionPreference
-     $ErrorActionPreference = 'Continue'
--    $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -Execute -LogDir $logDir 2>&1
-+    $null = & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -Execute -LogDir $logDir 2>&1
-     $authCode = $LASTEXITCODE
-     $ErrorActionPreference = $prevEap
-     if ($authCode -ne 2) { throw "Auth gate returned $authCode instead of 2" }
+ . (Join-Path $PSScriptRoot "safe-fs.ps1")
++. (Join-Path $PSScriptRoot "plan-journal.ps1")
++if ($PSCmdlet.ParameterSetName -ne 'Legacy') {
++    . (Join-Path $PSScriptRoot 'storage-contract.ps1')
++    if ($PSCmdlet.ParameterSetName -eq 'Preview') {
++        exit (Invoke-StoragePreview -PlanPath $PlanPath -LogDir $LogDir -OutJson $OutJson -Execute:$Execute)
++    }
++    exit (Invoke-StorageApprovedPlan -PreviewId $PreviewId -PlanSha256 $PlanSha256 -LogDir $LogDir -OutJson $OutJson `
++        -Execute:$Execute -ConfirmedByUser:$ConfirmedByUser -ConfirmPermanentDeletion:$ConfirmPermanentDeletion)
++}
+ Disable-ConsoleQuickEdit
  
-     # 4b. Dry-run must not mutate
--    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -LogDir $logDir 2>&1 | Out-Null
-+    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -LogDir $logDir 2>&1 | Out-Null
-     if (-not (Test-Path -LiteralPath (Join-Path $srcDir "data.txt")) -or (Test-Path -LiteralPath $dstDir) -or -not (Test-Path "$sbx\junk_with_junction\stale.tmp") -or ($null -ne [Environment]::GetEnvironmentVariable($tmpEnv, 'User'))) {
-         throw "Dry-run mutated files or env!"
+ function ConvertTo-PsLiteral {
+@@ -36,14 +52,25 @@ if ($actions.Count -eq 0) {
+ }
+ 
+ # Hard Authorization Gate
++foreach ($action in $actions) {
++    if ($action.type -in @('remove_longpath_dir', 'clean_cache_best_effort', 'remove_file')) {
++        $action.path = Assert-StorageDeletionPath ([string]$action.path)
++    }
++}
++
+ $isRealRun = ($Execute.IsPresent -and $ConfirmedByUser.IsPresent)
+ if ($Execute.IsPresent -and -not $ConfirmedByUser.IsPresent) {
+-    Write-Error "AUTHORIZATION GATE BLOCKED: -Execute requires explicit -ConfirmedByUser after user approval via AskUserQuestion/confirmation."
++    [Console]::Error.WriteLine("AUTHORIZATION GATE BLOCKED: -Execute requires explicit -ConfirmedByUser.")
++    exit 2
++}
++if ($isRealRun -and -not $ConfirmPermanentDeletion -and
++    @($actions | Where-Object { $_.disposition -eq 'permanent' }).Count -gt 0) {
++    [Console]::Error.WriteLine('Permanent deletion requires -ConfirmPermanentDeletion. No plan actions were executed.')
+     exit 2
+ }
+ 
+ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+-$ts = Get-Date -Format 'yyyyMMdd_HHmmss'
++$ts = '{0}_{1}' -f (Get-Date -Format 'yyyyMMdd_HHmmss'), [guid]::NewGuid().ToString('N').Substring(0, 8)
+ New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+ 
+ $logFile    = Join-Path $LogDir "run_${ts}.log"
+@@ -53,12 +80,24 @@ $undoFile   = Join-Path $LogDir "undo_${ts}.ps1"
+ $modeLabel = if ($isRealRun) { "EXECUTE (AUTHORIZED)" } else { "DRY-RUN PREVIEW (NO CHANGES)" }
+ Start-Transcript -Path $logFile -Force | Out-Null
+ 
+-$undoLines = New-Object System.Collections.Generic.List[string]
+-$undoLines.Add("#requires -Version 5.1")
+-$undoLines.Add("# Auto-generated rollback script for plan '$($plan.name)' ($ts)")
+-$undoLines.Add("# NOTE: Only reversible actions (moves, env vars, PATH, config edits) are included; permanent deletions cannot be undone.")
+-$undoLines.Add("`$ErrorActionPreference = 'Continue'")
+-$undoLines.Add(". $(ConvertTo-PsLiteral (Join-Path $PSScriptRoot 'safe-fs.ps1'))")
++$undoHeader = @(
++    '#requires -Version 7.0'
++    '$ErrorActionPreference = "Stop"'
++    ". $(ConvertTo-PsLiteral (Join-Path $PSScriptRoot 'safe-fs.ps1'))"
++    '# Permanent deletions, when separately authorized, are not included.'
++)
++$undoSteps = [System.Collections.Generic.List[string]]::new()
++function Protect-StorageStep([string]$Undo) {
++    $undoSteps.Add($Undo)
++    Save-PlanUndo -Path $undoFile -Header $undoHeader -Steps $undoSteps.ToArray()
++    Write-PlanStepStatus -Directory $stepLogDir -Index $idx -Type $type -Status 'PREPARED'
++}
++
++function Get-QuarantinePath([string]$Path) {
++    $parent = [IO.Path]::GetDirectoryName($Path)
++    if (-not $parent) { throw 'A drive root cannot be quarantined or deleted.' }
++    return Join-Path $parent ('.win-dev-ops-quarantine-' + [guid]::NewGuid().ToString('N'))
++}
+ 
+ function Get-FixedDriveFreeMap {
+     $map = [ordered]@{}
+@@ -80,6 +119,8 @@ try {
+     $beforeFree = Get-FixedDriveFreeMap
+     $results = @()
+     $idx = 0
++    $stepLogDir = Join-Path $LogDir "steps_$ts"
++    if ($isRealRun) { $null = New-Item -ItemType Directory -Path $stepLogDir }
+ 
+     foreach ($act in $actions) {
+         $idx++
+@@ -90,12 +131,13 @@ try {
+         if (-not $isRealRun) {
+             # Dry-run validation
+             $previewDetail = ""
++            $disposition = if ($act.disposition -eq 'permanent') { 'IRREVERSIBLE PERMANENT DELETE (separate confirmation required)' } else { 'RECOVERABLE QUARANTINE' }
+             switch ($type) {
+                 'move_dir_atomic'       { $previewDetail = "$($act.source) -> $($act.destination) (SrcExists=$(Test-Path -LiteralPath $act.source), DstExists=$(Test-Path -LiteralPath $act.destination))" }
+                 'move_dir_cross_volume' { $previewDetail = "$($act.source) -> $($act.destination) (SrcExists=$(Test-Path -LiteralPath $act.source))" }
+-                'remove_longpath_dir'   { $previewDetail = "DELETE DIR $($act.path) (Exists=$(Test-Path -LiteralPath $act.path))" }
+-                'clean_cache_best_effort' { $previewDetail = "CLEAN CACHE $($act.path) (Exists=$(Test-Path -LiteralPath $act.path))" }
+-                'remove_file'           { $previewDetail = "DELETE FILE $($act.path) (Exists=$(Test-Path -LiteralPath $act.path))" }
++                'remove_longpath_dir'   { $previewDetail = "$disposition directory $($act.path) (Exists=$(Test-Path -LiteralPath $act.path))" }
++                'clean_cache_best_effort' { $previewDetail = "$disposition cache $($act.path) (Exists=$(Test-Path -LiteralPath $act.path))" }
++                'remove_file'           { $previewDetail = "$disposition file $($act.path) (Exists=$(Test-Path -LiteralPath $act.path))" }
+                 'set_env_var'           { $previewDetail = "ENV [$($act.scope)] $($act.name) = '$($act.value)'" }
+                 'update_path_replace'   { $previewDetail = "PATH [$($act.scope)] replace '$($act.oldPattern)' -> '$($act.newValue)'" }
+                 'update_text_replace'   { $previewDetail = "CONFIG $($act.path): '$($act.find)' -> '$($act.replace)' (Exists=$(Test-Path -LiteralPath $act.path))" }
+@@ -112,12 +154,17 @@ try {
+         try {
+             switch ($type) {
+                 'move_dir_atomic' {
++                    if (-not (Test-Path -LiteralPath $act.source -PathType Container) -or (Test-Path -LiteralPath $act.destination)) {
++                        throw 'Atomic move requires an existing source directory and an unused destination.'
++                    }
++                    $src = ConvertTo-PsLiteral $act.source
++                    $dst = ConvertTo-PsLiteral $act.destination
++                    Protect-StorageStep "if (Test-Path -LiteralPath $dst) { `$r = Move-DirAtomic -Source $dst -Destination $src; if (-not `$r.Ok) { throw `$r.Message } }"
+                     $parent = Split-Path -Path $act.destination -Parent
+                     if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+                     $r = Move-DirAtomic -Source $act.source -Destination $act.destination
+                     if ($r.Ok) {
+                         $detail = $r.Message
+-                        $undoLines.Add("Move-DirAtomic -Source $(ConvertTo-PsLiteral $act.destination) -Destination $(ConvertTo-PsLiteral $act.source)")
+                     } else {
+                         $status = 'FAILED'
+                         $sampleFiles = @(Get-ChildItem -LiteralPath $act.source -Recurse -Depth 2 -File -Force -ErrorAction SilentlyContinue | Select-Object -First 80 -ExpandProperty FullName)
+@@ -127,48 +174,91 @@ try {
+                     }
+                 }
+                 'move_dir_cross_volume' {
+-                    New-Item -ItemType Directory -Path $act.destination -Force | Out-Null
+-                    robocopy $act.source $act.destination /E /MOVE /XJ /R:1 /W:1 /MT:8 /NFL /NDL /NJH /NJS /NP | Out-Null
+-                    $rc = $LASTEXITCODE
+-                    if ($rc -lt 8) {
+-                        $detail = "robocopy exit=$rc ($($act.source) -> $($act.destination))"
+-                        $undoLines.Add("robocopy $(ConvertTo-PsLiteral $act.destination) $(ConvertTo-PsLiteral $act.source) /E /MOVE /XJ /R:1 /W:1 /MT:8 /NFL /NDL /NJH /NJS /NP")
+-                    } else {
+-                        $status = 'FAILED'; $detail = "robocopy error exit=$rc"
++                    if (-not (Test-Path -LiteralPath $act.source -PathType Container) -or (Test-Path -LiteralPath $act.destination)) {
++                        throw 'Cross-volume move requires an existing source directory and an unused destination.'
+                     }
++                    $sourcePath = [IO.Path]::GetFullPath($act.source).TrimEnd('\')
++                    $destinationPath = [IO.Path]::GetFullPath($act.destination).TrimEnd('\')
++                    $sourceHold = Get-QuarantinePath $sourcePath
++                    $copyStage = Get-QuarantinePath $destinationPath
++                    $destinationHold = Get-QuarantinePath $destinationPath
++                    $src = ConvertTo-PsLiteral $sourcePath
++                    $hold = ConvertTo-PsLiteral $sourceHold
++                    $dst = ConvertTo-PsLiteral $destinationPath
++                    $dstHold = ConvertTo-PsLiteral $destinationHold
++                    $ownerMarker = ".win-dev-ops-move-$ts-$idx"
++                    $resultMarker = ConvertTo-PsLiteral (Join-Path $destinationPath $ownerMarker)
++                    Protect-StorageStep "if (Test-Path -LiteralPath $hold) { [IO.Directory]::Move($hold, $src) }; if (Test-Path -LiteralPath $resultMarker) { [IO.Directory]::Move($dst, $dstHold) }"
++                    $null = New-Item -ItemType Directory -Path (Split-Path -Parent $destinationPath) -Force
++                    robocopy $sourcePath $copyStage /E /XJ /R:1 /W:1 /MT:8 /NFL /NDL /NJH /NJS /NP | Out-Null
++                    $rc = $LASTEXITCODE
++                    if ($rc -ge 8) { throw "robocopy failed (exit=$rc); partial copy left in $copyStage" }
++                    Write-AtomicPlanText -Path (Join-Path $copyStage $ownerMarker) -Text $ts
++                    [IO.Directory]::Move($sourcePath, $sourceHold)
++                    [IO.Directory]::Move($copyStage, $destinationPath)
++                    $detail = "Copied to $destinationPath; original retained at $sourceHold"
+                 }
+-                'remove_longpath_dir' {
+-                    $ok = Remove-LongPathDir -Path $act.path
+-                    if ($ok) { $detail = "Removed $($act.path)" } else { $status = 'FAILED'; $detail = "Still exists: $($act.path)" }
+-                }
+-                'clean_cache_best_effort' {
+-                    $r = Remove-FilesBestEffort -Directory $act.path
+-                    $detail = "Deleted=$($r.Deleted), LockedSkipped=$($r.Locked)"
+-                }
+-                'remove_file' {
+-                    if (Test-Path -LiteralPath $act.path) {
+-                        Remove-Item -LiteralPath $act.path -Force -ErrorAction Stop
+-                        $detail = "Deleted file $($act.path)"
+-                    } else {
++                { $_ -in 'remove_longpath_dir', 'clean_cache_best_effort', 'remove_file' } {
++                    $act.path = Assert-StorageDeletionPath $act.path
++                    if (-not (Test-Path -LiteralPath $act.path)) {
+                         $status = 'SKIPPED'; $detail = "Already absent: $($act.path)"
++                        break
++                    }
++                    $item = Get-Item -LiteralPath $act.path -Force
++                    if ($item.PSIsContainer -ne ($type -ne 'remove_file')) { throw 'Target type does not match the plan action.' }
++                    $sourcePath = $item.FullName
++                    $hold = Get-QuarantinePath $sourcePath
++                    if ($act.disposition -eq 'permanent') {
++                        Write-PlanStepStatus -Directory $stepLogDir -Index $idx -Type $type -Status 'IRREVERSIBLE_STARTED'
++                        if ($type -eq 'clean_cache_best_effort') {
++                            $sweep = Remove-FilesBestEffort -Directory $sourcePath
++                            $status = 'IRREVERSIBLE'
++                            $detail = "Permanently swept $sourcePath (Deleted=$($sweep.Deleted), LockedSkipped=$($sweep.Locked))"
++                            break
++                        }
++                        if ($item.PSIsContainer) {
++                            if (-not (Remove-LongPathDir -Path $sourcePath)) { throw 'Permanent directory deletion was incomplete.' }
++                        } else {
++                            Remove-Item -LiteralPath $sourcePath -Force
++                        }
++                        $status = 'IRREVERSIBLE'
++                        $detail = "Permanently deleted $sourcePath (no rollback)"
++                        break
+                     }
++                    $src = ConvertTo-PsLiteral $sourcePath
++                    $dst = ConvertTo-PsLiteral $hold
++                    $ioType = if ($item.PSIsContainer) { '[IO.Directory]' } else { '[IO.File]' }
++                    $removeEmptyCache = if ($type -eq 'clean_cache_best_effort') {
++                        "if ([IO.Directory]::Exists($src)) { [IO.Directory]::Delete($src, `$false) }; "
++                    } else { '' }
++                    Protect-StorageStep "if (Test-Path -LiteralPath $dst) { $removeEmptyCache$($ioType)::Move($dst, $src) }"
++                    try {
++                        if ($item.PSIsContainer) { [IO.Directory]::Move($sourcePath, $hold) } else { [IO.File]::Move($sourcePath, $hold) }
++                    } catch {
++                        if ($type -eq 'clean_cache_best_effort') {
++                            throw "Quarantine move failed for active cache '$sourcePath' ($($_.Exception.Message)). For live-locked caches such as AppData\Local\Temp, use `"disposition`": `"permanent`" with -ConfirmPermanentDeletion to sweep unlocked files while skipping active locks."
++                        }
++                        throw
++                    }
++                    if ($type -eq 'clean_cache_best_effort') {
++                        $null = [IO.Directory]::CreateDirectory($sourcePath)
++                    }
++                    $detail = "Quarantined to $hold"
+                 }
+                 'set_env_var' {
+                     $scope = if ($act.scope) { [string]$act.scope } else { 'User' }
+                     if ($scope -eq 'Machine' -and -not $isAdmin) { throw "Machine env var requires Administrator privileges." }
+                     $prev = [Environment]::GetEnvironmentVariable($act.name, $scope)
++                    $prevEsc = ConvertTo-PsLiteral $prev
++                    Protect-StorageStep "Set-EnvVarIdempotent -Name $(ConvertTo-PsLiteral $act.name) -Value $prevEsc -Scope $(ConvertTo-PsLiteral $scope)"
+                     $r = Set-EnvVarIdempotent -Name $act.name -Value $act.value -Scope $scope
+-                    $detail = "Scope=$scope Changed=$($r.Changed) Value='$($act.value)'"
+-                    if ($r.Changed) {
+-                        $prevEsc = if ([string]::IsNullOrEmpty($prev)) { '$null' } else { ConvertTo-PsLiteral $prev }
+-                        $undoLines.Add("Set-EnvVarIdempotent -Name $(ConvertTo-PsLiteral $act.name) -Value $prevEsc -Scope $(ConvertTo-PsLiteral $scope)")
+-                    }
++                    $detail = "Scope=$scope Changed=$($r.Changed)"
+                 }
+                 'update_path_replace' {
+                     $scope = if ($act.scope) { [string]$act.scope } else { 'User' }
+                     if ($scope -eq 'Machine' -and -not $isAdmin) { throw "Machine PATH update requires Administrator privileges." }
+                     $raw = [Environment]::GetEnvironmentVariable('Path', $scope)
+-                    $bakFile = Join-Path $LogDir "path_backup_${scope}_${ts}.txt"
++                    $bakFile = Join-Path $LogDir "path_backup_${scope}_${ts}_$idx.txt"
+                     [System.IO.File]::WriteAllText($bakFile, [string]$raw, (New-Object System.Text.UTF8Encoding($false)))
+                     $parts = @($raw -split ';' | Where-Object { $_ -and $_.Trim() -ne '' })
+                     $newParts = New-Object System.Collections.Generic.List[string]
+@@ -187,9 +277,9 @@ try {
+                     }
+                     $joined = $newParts -join ';'
+                     if ($joined -ne $raw) {
++                        Protect-StorageStep "[Environment]::SetEnvironmentVariable('Path', [System.IO.File]::ReadAllText($(ConvertTo-PsLiteral $bakFile), [System.Text.Encoding]::UTF8), $(ConvertTo-PsLiteral $scope))"
+                         [Environment]::SetEnvironmentVariable('Path', $joined, $scope)
+                         Sync-ProcessEnv
+-                        $undoLines.Add("[Environment]::SetEnvironmentVariable('Path', [System.IO.File]::ReadAllText($(ConvertTo-PsLiteral $bakFile), [System.Text.Encoding]::UTF8), $(ConvertTo-PsLiteral $scope))")
+                         $detail = "Updated $scope PATH (backup: $bakFile)"
+                     } else {
+                         $detail = "No change needed in $scope PATH"
+@@ -197,23 +287,18 @@ try {
+                 }
+                 'update_text_replace' {
+                     if (-not (Test-Path -LiteralPath $act.path)) { throw "Config file not found: $($act.path)" }
+-                    $bak = "$($act.path).bak_$ts"
++                    $bak = "$($act.path).bak_${ts}_$idx"
+                     Copy-Item -LiteralPath $act.path -Destination $bak -Force
+                     $origBytes = [System.IO.File]::ReadAllBytes($act.path)
+                     $hasBom = ($origBytes.Length -ge 3 -and $origBytes[0] -eq 0xEF -and $origBytes[1] -eq 0xBB -and $origBytes[2] -eq 0xBF)
+                     $raw = [System.IO.File]::ReadAllText($act.path, [System.Text.Encoding]::UTF8)
+                     $updated = $raw.Replace([string]$act.find, [string]$act.replace)
++                    Protect-StorageStep "Copy-Item -LiteralPath $(ConvertTo-PsLiteral $bak) -Destination $(ConvertTo-PsLiteral $act.path) -Force"
+                     [System.IO.File]::WriteAllText($act.path, $updated, (New-Object System.Text.UTF8Encoding($hasBom)))
+-                    $undoLines.Add("Copy-Item -LiteralPath $(ConvertTo-PsLiteral $bak) -Destination $(ConvertTo-PsLiteral $act.path) -Force")
+                     $detail = "Updated $($act.path) (backup: $bak)"
+                 }
+                 'repair_git_worktrees' {
+-                    $r = Repair-GitWorktreesSafe -RepoPath $act.repo -WorktreePaths @($act.worktrees) -OldPrefixPattern ([string]$act.oldPrefixPattern)
+-                    if ($r.StaleOldCount -eq 0) {
+-                        $detail = "Repaired $($r.TotalCount) worktree(s), StaleOldCount=0"
+-                    } else {
+-                        $status = 'WARN'; $detail = "StaleOldCount=$($r.StaleOldCount)"
+-                    }
++                    throw 'Git worktree repair is preview-only in this executor until its pointer changes can be rolled back.'
+                 }
+                 default {
+                     $status = 'FAILED'; $detail = "Unsupported action type: $type"
+@@ -227,6 +312,7 @@ try {
+         $color = if ($status -eq 'OK') { 'Green' } elseif ($status -eq 'SKIPPED' -or $status -eq 'WARN') { 'Yellow' } else { 'Red' }
+         Write-Host "  [$status] $detail" -ForegroundColor $color
+         $results += [PSCustomObject]@{ Index = $idx; Type = $type; Status = $status; Detail = $detail }
++        Write-PlanStepStatus -Directory $stepLogDir -Index $idx -Type $type -Status $status
      }
  
-     # 4c. Authorized execute must mutate, preserve junction target (/XJ), preserve no-BOM, set env, & emit log/json/undo
--    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -Execute -ConfirmedByUser -LogDir $logDir 2>&1 | Out-Null
-+    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $execScript -PlanPath $planFile -Execute -ConfirmedByUser -LogDir $logDir 2>&1 | Out-Null
-     $undo = Get-ChildItem $logDir -Filter "undo_*.ps1" | Select-Object -First 1
-     $resJson = Get-ChildItem $logDir -Filter "result_*.json" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-     if ((Test-Path -LiteralPath $srcDir) -or -not (Test-Path -LiteralPath (Join-Path $dstDir "data.txt")) -or -not $undo -or -not $resJson) {
-@@ -148,7 +148,7 @@ try {
+     $afterFree = Get-FixedDriveFreeMap
+@@ -237,19 +323,15 @@ try {
+         }
      }
  
-     # 4d. Undo must restore dollar-path moved dir, no-BOM config, & remove newly created env var ($null)
--    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $undo.FullName 2>&1 | Out-Null
-+    pwsh.exe -NoProfile -ExecutionPolicy Bypass -File $undo.FullName 2>&1 | Out-Null
-     if (-not (Test-Path -LiteralPath (Join-Path $srcDir "data.txt")) -or (Test-Path -LiteralPath $dstDir) -or ([System.IO.File]::ReadAllText("$sbx\app.ini", [System.Text.Encoding]::UTF8).Trim() -ne "path=C:\Old")) {
-         throw "Undo failed to restore directory or config state!"
+-    if ($isRealRun -and $undoLines.Count -gt 5) {
+-        # Keep 5-line header, emit rollback commands in reverse (LIFO) order
+-        $header = @($undoLines[0..4])
+-        $body   = @($undoLines[5..($undoLines.Count - 1)])
+-        [array]::Reverse($body)
+-        [System.IO.File]::WriteAllLines($undoFile, [string[]]($header + $body), (New-Object System.Text.UTF8Encoding($true)))
+-        Write-Host "`nRollback script generated: $undoFile" -ForegroundColor Cyan
+-    }
++    $failed = @($results | Where-Object Status -eq 'FAILED').Count
++    $completed = @($results | Where-Object Status -in @('OK', 'IRREVERSIBLE')).Count
++    $overallStatus = if (-not $isRealRun) { 'DRY_RUN' } elseif ($failed -eq 0) { 'SUCCESS' } elseif ($completed -gt 0) { 'PARTIAL_FAILURE' } else { 'FAILED' }
+ 
+     $summary = [PSCustomObject]@{
+         Timestamp   = $ts
+         Mode        = $modeLabel
+         PlanName    = $plan.name
++        Status      = $overallStatus
+         LogFile     = $logFile
+         UndoScript  = $(if ($isRealRun -and (Test-Path -LiteralPath $undoFile)) { $undoFile } else { $null })
+         BeforeFreeGB = $beforeFree
+@@ -265,7 +347,8 @@ try {
      }
+     Write-Host "  JSON Report : $resultFile"
+     Write-Host "  Full Log    : $logFile"
+-    Write-Host "`n=== ALL DONE! You can close this window now. ===" -ForegroundColor Green
++    Write-Host "`n=== $overallStatus ===" -ForegroundColor $(if ($failed -gt 0) { 'Red' } else { 'Green' })
++    if ($failed -gt 0) { exit 1 }
+ } finally {
+     Stop-Transcript | Out-Null
+ }

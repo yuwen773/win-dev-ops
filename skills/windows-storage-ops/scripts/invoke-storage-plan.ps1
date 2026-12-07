@@ -52,6 +52,12 @@ if ($actions.Count -eq 0) {
 }
 
 # Hard Authorization Gate
+foreach ($action in $actions) {
+    if ($action.type -in @('remove_longpath_dir', 'clean_cache_best_effort', 'remove_file')) {
+        $action.path = Assert-StorageDeletionPath ([string]$action.path)
+    }
+}
+
 $isRealRun = ($Execute.IsPresent -and $ConfirmedByUser.IsPresent)
 if ($Execute.IsPresent -and -not $ConfirmedByUser.IsPresent) {
     [Console]::Error.WriteLine("AUTHORIZATION GATE BLOCKED: -Execute requires explicit -ConfirmedByUser.")
@@ -125,7 +131,7 @@ try {
         if (-not $isRealRun) {
             # Dry-run validation
             $previewDetail = ""
-            $disposition = if ($act.disposition -eq 'permanent') { 'PERMANENT DELETE (separate confirmation required)' } else { 'RECOVERABLE QUARANTINE' }
+            $disposition = if ($act.disposition -eq 'permanent') { 'IRREVERSIBLE PERMANENT DELETE (separate confirmation required)' } else { 'RECOVERABLE QUARANTINE' }
             switch ($type) {
                 'move_dir_atomic'       { $previewDetail = "$($act.source) -> $($act.destination) (SrcExists=$(Test-Path -LiteralPath $act.source), DstExists=$(Test-Path -LiteralPath $act.destination))" }
                 'move_dir_cross_volume' { $previewDetail = "$($act.source) -> $($act.destination) (SrcExists=$(Test-Path -LiteralPath $act.source))" }
@@ -193,6 +199,7 @@ try {
                     $detail = "Copied to $destinationPath; original retained at $sourceHold"
                 }
                 { $_ -in 'remove_longpath_dir', 'clean_cache_best_effort', 'remove_file' } {
+                    $act.path = Assert-StorageDeletionPath $act.path
                     if (-not (Test-Path -LiteralPath $act.path)) {
                         $status = 'SKIPPED'; $detail = "Already absent: $($act.path)"
                         break

@@ -73,6 +73,9 @@ function Update-SuitePayload([string]$Payload, [string]$Name) {
     if ($Name -in @('windows-env-ops', 'windows-network-ops', 'windows-perf-ops', 'windows-storage-ops')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'plan-journal.ps1') -Destination (Join-Path $Payload 'scripts/plan-journal.ps1')
     }
+    if ($Name -in @('windows-perf-ops', 'windows-storage-ops')) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'desktop-run.ps1') -Destination (Join-Path $Payload 'scripts/desktop-run.ps1')
+    }
     $legacy = '\bpowershell(?:\.exe)?(?= -NoProfile)|(?<=Start-Process )powershell\.exe(?= -Verb RunAs)|(?<=-FilePath ")powershell\.exe(?=" -Verb RunAs)'
     foreach ($file in Get-ChildItem -LiteralPath $Payload -Recurse -File -Include '*.ps1', '*.md') {
         $original = [System.IO.File]::ReadAllText($file.FullName)

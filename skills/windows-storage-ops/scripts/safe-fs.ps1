@@ -1,4 +1,4 @@
-﻿#requires -Version 5.1
+#requires -Version 5.1
 <#
 .SYNOPSIS
     Safe Windows PowerShell 5.1 file, process, env, git-worktree, and console primitives (v2).
@@ -99,9 +99,43 @@ function Move-DirAtomic {
     }
 }
 
+function Assert-StorageDeletionPath {
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $candidate = if ($Path.StartsWith('\\?\')) { $Path.Substring(4) } else { $Path }
+    if ($candidate -notmatch '^[A-Za-z]:\\[^\\]' -or $candidate.Substring(2) -match '[:*?"<>|/\x00-\x1f]') {
+        throw 'Protected or invalid deletion target.'
+    }
+    foreach ($segment in $candidate.Substring(3).TrimEnd('\').Split('\')) {
+        if (-not $segment -or $segment -match '(?i)[. ]$|~\d+(?:\.[^.]+)?$|^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)') {
+            throw 'Protected or invalid deletion target.'
+        }
+    }
+    $full = [IO.Path]::GetFullPath($candidate).TrimEnd('\')
+    $profile = [Environment]::GetFolderPath('UserProfile').TrimEnd('\')
+    $protectedTrees = @($env:windir, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432, $env:ProgramData)
+    foreach ($tree in $protectedTrees) {
+        if (-not $tree) { continue }
+        $protected = $tree.TrimEnd('\')
+        if ($full.Equals($protected, 'OrdinalIgnoreCase') -or $full.StartsWith("$protected\", 'OrdinalIgnoreCase') -or
+            $protected.StartsWith("$full\", 'OrdinalIgnoreCase')) {
+            throw 'Protected deletion target.'
+        }
+    }
+    if ($profile -and ($full.Equals($profile, 'OrdinalIgnoreCase') -or $profile.StartsWith("$full\", 'OrdinalIgnoreCase'))) {
+        throw 'Protected deletion target.'
+    }
+    for ($parent = [IO.Path]::GetDirectoryName($full); $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
+        try { $item = Get-Item -LiteralPath $parent -Force -ErrorAction Stop }
+        catch [System.Management.Automation.ItemNotFoundException] { continue }
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Deletion through a reparse point is blocked.' }
+    }
+    return $full
+}
+
 function Remove-LongPathDir {
     <# Safely deletes deep trees (>260 char MAX_PATH) without ever traversing Directory Junctions or symlinks. #>
     param([Parameter(Mandatory = $true)][string]$Path)
+    $Path = Assert-StorageDeletionPath $Path
     if (-not (Test-Path -LiteralPath $Path)) { return $true }
     $cleanPath = $Path.TrimEnd('\')
     $item = Get-Item -LiteralPath $cleanPath -Force -ErrorAction SilentlyContinue
@@ -151,6 +185,7 @@ function Remove-LongPathDir {
 function Remove-FilesBestEffort {
     <# Deletes unlocked files inside a live cache directory without aborting on active locks or traversing ReparsePoints/Junctions. #>
     param([Parameter(Mandatory = $true)][string]$Directory)
+    $Directory = Assert-StorageDeletionPath $Directory
     $deleted = 0; $locked = 0
     if (-not (Test-Path -LiteralPath $Directory)) {
         return [PSCustomObject]@{ Deleted = 0; Locked = 0 }
