@@ -49,6 +49,53 @@ public static class WinDevTriageNative {
 
     [DllImport("powrprof.dll")]
     public static extern uint PowerGetEffectiveOverlayScheme(out Guid EffectiveOverlayGuid);
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerGetActiveScheme(IntPtr root, out IntPtr scheme);
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerReadACValueIndex(IntPtr root, IntPtr scheme, ref Guid subgroup, ref Guid setting, out uint value);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
+
+    public static uint ReadAcSleep(out uint value) {
+        value = 0;
+        uint error = PowerGetActiveScheme(IntPtr.Zero, out IntPtr scheme);
+        if (error != 0) return error;
+        try {
+            var sleep = new Guid("238c9fa8-0aad-41ed-83f4-97be242c8f20");
+            var standbyIdle = new Guid("29f6c1db-86da-48c5-9fdb-f2b67b1f44da");
+            return PowerReadACValueIndex(IntPtr.Zero, scheme, ref sleep, ref standbyIdle, out value);
+        } finally {
+            LocalFree(scheme);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProxyInfo {
+        public uint AccessType;
+        public IntPtr Proxy;
+        public IntPtr ProxyBypass;
+    }
+    [DllImport("winhttp.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool WinHttpGetDefaultProxyConfiguration(out ProxyInfo config);
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GlobalFree(IntPtr memory);
+
+    public static string ReadWinHttpMode() {
+        if (!WinHttpGetDefaultProxyConfiguration(out ProxyInfo config)) return "Unknown";
+        try {
+            switch (config.AccessType) {
+                case 1: return "Direct";
+                case 3: return "Proxy";
+                case 4: return "Automatic";
+                default: return "Unknown";
+            }
+        } finally {
+            if (config.Proxy != IntPtr.Zero) GlobalFree(config.Proxy);
+            if (config.ProxyBypass != IntPtr.Zero) GlobalFree(config.ProxyBypass);
+        }
+    }
 }
 "@ -ErrorAction Stop
 }
@@ -106,18 +153,23 @@ $storageReason = 'Disk inventory unavailable'
 $storageSummary = 'Disk inventory unavailable; free space could not be checked'
 $pagefileGb = $null
 $pagefileBloated = $false
-if ($sysDrive -and $sysDrive.total_gb -gt 0) {
-    $storageCoverage = 'measured'
-    $storageReason = $null
-    $driveParts = @($disks | ForEach-Object { "$($_.drive) $($_.free_gb)/$($_.total_gb)GB ($($_.free_pct)% free)" })
+$measuredDisks = @($disks | Where-Object { $_.total_gb -gt 0 })
+if ($measuredDisks.Count -gt 0) {
+    $storageCoverage = if ($measuredDisks.Count -eq $disks.Count) { 'measured' } else { 'partial' }
+    $storageReason = if ($storageCoverage -eq 'partial') { 'Some fixed drives lack capacity data' } else { $null }
+    $storageSeverity = @('GREEN', 'YELLOW', 'RED')
+    $highestSeverity = 0
+    $driveParts = @(foreach ($disk in $measuredDisks) {
+        $severity = if ($disk.free_gb -lt 15 -or $disk.free_pct -lt 10) { 2 }
+            elseif ($disk.free_gb -lt 30 -or $disk.free_pct -lt 18) { 1 }
+            else { 0 }
+        $highestSeverity = [Math]::Max($highestSeverity, $severity)
+        "$($disk.drive) $($disk.free_gb)/$($disk.total_gb)GB ($($disk.free_pct)% free, $($storageSeverity[$severity]))"
+    })
+    $storageStatus = $storageSeverity[$highestSeverity]
     $storageSummary = $driveParts -join ' | '
-    if ($sysDrive.free_gb -lt 15 -or $sysDrive.free_pct -lt 10) {
-        $storageStatus = 'RED'
-    } elseif ($sysDrive.free_gb -lt 30 -or $sysDrive.free_pct -lt 18) {
-        $storageStatus = 'YELLOW'
-    } else {
-        $storageStatus = 'GREEN'
-    }
+}
+if ($sysDrive -and $sysDrive.total_gb -gt 0) {
     try {
         $pfEntry = Get-ChildItem -LiteralPath "$($sysDrive.drive)\" -Filter 'pagefile.sys' -Force -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($pfEntry -and $pfEntry.Length -gt 0) {
@@ -138,8 +190,7 @@ $tunAdapters = @($adapters | Where-Object {
 $inetReg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
 $winInetEnabled = if ($inetReg -and $inetReg.ProxyEnable -eq 1) { $true } else { $false }
 
-$winHttpRaw = try { (& netsh winhttp show proxy 2>$null) -join ' ' } catch { '' }
-$winHttpDirect = ($winHttpRaw -match '(?i)Direct access|直接访问')
+$winHttpMode = try { [WinDevTriageNative]::ReadWinHttpMode() } catch { 'Unknown' }
 
 $envProxies = New-Object System.Collections.Generic.List[string]
 foreach ($scope in @('Machine', 'User')) {
@@ -174,7 +225,12 @@ if ($adapters.Count -eq 0) {
     $netNotes.Add('TUN=OFF')
 }
 $netNotes.Add($(if ($winInetEnabled) { 'WinINET=ON' } else { 'WinINET=OFF' }))
-$netNotes.Add($(if ($winHttpDirect) { 'WinHTTP=Direct' } else { 'WinHTTP=Proxy' }))
+$netNotes.Add("WinHTTP=$winHttpMode")
+if ($winHttpMode -eq 'Unknown' -and $netCoverage -eq 'measured') {
+    $netStatus = 'UNKNOWN'
+    $netCoverage = 'partial'
+    $netReason = 'WinHTTP configuration unavailable'
+}
 if ($envProxyUnique.Count -gt 0) { $netNotes.Add("EnvProxy=$($envProxyUnique.Count)") }
 if (-not $dnsAvailable) {
     $netStatus = 'UNKNOWN'
@@ -195,42 +251,64 @@ if ($tunAdapters.Count -gt 0 -and $winInetEnabled) {
 $networkSummary = $netNotes.ToArray() -join ' | '
 
 # ==============================================================================
-# PILLAR 3: APP HYGIENE (Check non-system drive roots for flat-installed scatter, <0.5s)
+# PILLAR 3: APP HYGIENE (Check non-system drive roots and immediate subfolders)
 # ==============================================================================
 $scatteredRoots = New-Object System.Collections.Generic.List[object]
 $appNotes = [System.Collections.Generic.List[string]]::new()
 $appScanFailures = 0
-if ($disks.Count -eq 0) { $appNotes.Add('Disk inventory unavailable; data drive roots could not be checked') }
+$appScanBudgetExpired = $false
+$appScanDeadline = [Math]::Min($sw.ElapsedMilliseconds + 1500, $BudgetSeconds * 1000)
+if ($disks.Count -eq 0) { $appNotes.Add('Disk inventory unavailable; data drives could not be checked') }
 $dataDrives = @($disks | Where-Object { $_.drive -ine $env:SystemDrive })
-foreach ($dd in $dataDrives) {
+:driveScan foreach ($dd in $dataDrives) {
     $rootPath = "$($dd.drive)\"
-    try {
-        $looseBins = @(Get-ChildItem -LiteralPath $rootPath -File -ErrorAction Stop | Where-Object {
-            $_.Extension -in @('.exe', '.dll') -and $_.Name -notmatch '^(?i)(pagefile|hiberfil|swapfile)'
-        })
-    } catch {
-        $appScanFailures++
-        $appNotes.Add("Root scan unavailable for $rootPath")
-        continue
-    }
-    if ($looseBins.Count -ge 3) {
-        $scatteredRoots.Add([ordered]@{ path = $rootPath; loose_exe_dll_count = $looseBins.Count })
-        $appNotes.Add("$rootPath has $($looseBins.Count) loose .exe/.dll files")
+    $pending = [Collections.Generic.Queue[string]]::new()
+    $pending.Enqueue($rootPath)
+    while ($pending.Count -gt 0) {
+        $path = $pending.Dequeue()
+        $count = 0
+        try {
+            foreach ($entry in [IO.Directory]::EnumerateFileSystemEntries($path)) {
+                if ($sw.ElapsedMilliseconds -ge $appScanDeadline) {
+                    $appScanBudgetExpired = $true
+                    break driveScan
+                }
+                $attributes = [IO.File]::GetAttributes($entry)
+                if ($attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Hidden -bor [IO.FileAttributes]::System)) { continue }
+                if ($attributes -band [IO.FileAttributes]::Directory) {
+                    if ($path -eq $rootPath) { $pending.Enqueue($entry) }
+                } elseif ([IO.Path]::GetExtension($entry) -in @('.exe', '.dll')) {
+                    $count++
+                }
+            }
+            if ($count -ge 3) {
+                $scatteredRoots.Add([ordered]@{ path = $path; loose_exe_dll_count = $count })
+                $appNotes.Add("$path has $count loose .exe/.dll files")
+            }
+        } catch {
+            $appScanFailures++
+            $appNotes.Add("Directory scan unavailable for $path")
+        }
     }
 }
 if ($disks.Count -eq 0) {
     $appStatus = 'UNKNOWN'; $appCoverage = 'unavailable'; $appReason = 'Disk inventory unavailable'
 } elseif ($scatteredRoots.Count -gt 0) {
     $appStatus = 'YELLOW';  $appCoverage = 'measured';    $appReason = $null
-} elseif ($appScanFailures -gt 0) {
-    $appStatus = 'UNKNOWN'; $appCoverage = 'partial';     $appReason = "$appScanFailures data-drive root(s) could not be scanned"
+} elseif ($appScanFailures -gt 0 -or $appScanBudgetExpired) {
+    $appStatus = 'UNKNOWN'; $appCoverage = 'partial'; $appReason = $null
 } else {
     $appStatus = 'GREEN';   $appCoverage = 'measured';    $appReason = $null
+}
+if ($appScanFailures -gt 0 -or $appScanBudgetExpired) {
+    $appCoverage = 'partial'
+    $appReason = if ($appScanBudgetExpired) { 'Directory scan reached its time budget' } else { "$appScanFailures directories could not be scanned" }
+    $appNotes.Add($appReason)
 }
 $appSummary = if ($appNotes.Count -gt 0) {
     $appNotes -join ' | '
 } else {
-    'No loose .exe/.dll scatter on data drive roots (on-demand boxing ready)'
+    'No loose .exe/.dll scatter on data drive roots or their first-level directories'
 }
 
 # ==============================================================================
@@ -260,14 +338,11 @@ try {
     }
 } catch {}
 
-# AC Sleep timeout via locale-independent powercfg /q hex index
+# Read the AC value by power setting GUID, independently of display language.
 $acSleepSec = $null
 try {
-    $pq = & powercfg /q SCHEME_CURRENT SUB_SLEEP STANDBYIDLE 2>$null
-    $hexMatches = @([regex]::Matches(($pq -join "`n"), '0x[0-9a-fA-F]{8}') | ForEach-Object { $_.Value })
-    if ($hexMatches.Count -ge 2) {
-        $acSleepSec = [Convert]::ToInt32($hexMatches[$hexMatches.Count - 2], 16)
-    }
+    $seconds = [uint32]0
+    if ([WinDevTriageNative]::ReadAcSleep([ref]$seconds) -eq 0) { $acSleepSec = $seconds }
 } catch {}
 
 $perfStatus = if ($null -eq $ramUsedPct) { 'UNKNOWN' } else { 'GREEN' }

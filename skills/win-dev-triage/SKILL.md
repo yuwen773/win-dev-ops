@@ -1,8 +1,8 @@
 ---
 name: win-dev-triage
 description: >-
-  Windows 开发机 15 秒五维只读总检与分诊入口 (Win Dev Triage) — Strictly read-only,
-  zero-admin, 15-second health check across all 5 Windows 10/11 developer workstation
+  Windows 开发机 五维只读总检与分诊入口 (Win Dev Triage) — Strictly read-only,
+  zero-admin health check across all 5 Windows 10/11 developer workstation
   pillars (Storage, Network/Proxy, App Hygiene, Performance/Power, Environment/PATH),
   producing a RED/YELLOW/GREEN scorecard and handing off to the right specialist skill
   for deep audit and reversible remediation. Use ONLY when the user asks for a broad
@@ -15,9 +15,9 @@ description: >-
   windows-env-ops) — route directly to that specialist instead.
 ---
 
-# Win Dev Triage — Windows 开发机 15 秒五维只读分诊台
+# Win Dev Triage — Windows 开发机 五维只读分诊台
 
-A **100% read-only, zero-admin, 15-second triage dispatcher** for the `win-dev-ops` suite.
+A **100% read-only, zero-admin triage dispatcher (25-second default probe budget)** for the `win-dev-ops` suite.
 It NEVER modifies files, Registry, services, network settings, or environment variables.
 Its sole job is to score all 5 workstation pillars quickly and route the user to the
 highest-priority specialist skill for deep diagnostics and reversible fixes.
@@ -58,9 +58,9 @@ Pass `-BudgetSeconds <5-120>` to tighten or relax the wall-clock budget. The sib
 audit starts concurrently, so on a warm machine the run typically completes in ~10s; on a cold
 machine the extra headroom prevents a spurious `Environment=UNKNOWN`.
 This collects fast read-only signals across all 5 pillars:
-- **Storage**: Logical fixed drives free GB & % plus system `pagefile.sys` bloat check (flags C: < 15 GB or < 10% RED, < 30 GB or < 18% YELLOW, and `pagefile.sys >= 16 GB` exceeding physical RAM YELLOW with Perf handoff hint).
+- **Storage**: Score every fixed drive by free GB and percentage. Flag drives below 15 GB or 10% as RED and below 30 GB or 18% as YELLOW. Also flag a system pagefile of at least 16 GB that exceeds physical RAM.
 - **Network**: All 4 proxy planes (TUN adapters, WinINET, WinHTTP, User/Machine `*_proxy`), default gateway, and DNS servers.
-- **App Hygiene**: Non-system drive root loose `.exe`/`.dll` scatter check (plus on-demand app boxing readiness).
+- **App Hygiene**: Check non-system drive roots and their first-level directories for loose `.exe` and `.dll` files. Report partial coverage when enumeration exhausts its time budget or a directory is inaccessible.
 - **Performance & Power**: `psapi.dll` `GetPerformanceInfo` (RAM %, Available GB, Commit GB, Kernel Non-Paged Pool GB), AC Power Overlay GUID, and AC Sleep timeout.
 - **Environment & Toolchains**: Reuses sibling `windows-env-ops/scripts/env-audit.ps1` for exact P0/P1/P2 counts (broken toolchains, Store stubs, `LongPathsEnabled`, Developer Mode, `PYTHONUTF8`, dead env vars, with fail-closed secret redaction).
 

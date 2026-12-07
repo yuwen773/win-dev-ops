@@ -3,11 +3,11 @@
 .SYNOPSIS
     Captures an anonymized 3-scene live replay of the win-dev-ops plugin suite
     (5-pillar triage, tag-pinned SHA256 sync check, and multi-runtime verification)
-    into demo/captured_triage.json for reproducible assets/demo.gif generation.
+    into a temporary file for local review. The checked-in demo uses synthetic data.
 #>
 param(
     [ValidateSet('Local', 'Remote')][string]$SourceMode = 'Local',
-    [string]$OutputPath = (Join-Path $PSScriptRoot 'captured_triage.json')
+    [string]$OutputPath = (Join-Path $env:TEMP "win-dev-ops-captured-triage-$PID.json")
 )
 
 $ErrorActionPreference = 'Stop'
@@ -44,7 +44,7 @@ $payload = [ordered]@{
     captured_at = (Get-Date).ToString('o')
     scenes      = @(
         [ordered]@{
-            pill     = '1. 15s 5-Pillar Triage'
+            pill     = '1. 5-Pillar Triage'
             title    = 'Zero-Admin Read-Only 5-Pillar Workstation Scorecard'
             command  = '.\skills\win-dev-triage\scripts\workstation-triage.ps1'
             exitCode = $s1.ExitCode

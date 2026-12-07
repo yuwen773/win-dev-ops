@@ -27,7 +27,7 @@ if (-not $LocalParentDir) {
     $LocalParentDir = Split-Path -Path $repoRoot -Parent
 }
 
-$payloadItems = @('SKILL.md', 'scripts', 'references')
+$payloadItems = @('SKILL.md', 'scripts', 'references', 'examples', 'tests')
 $skillsDir = Join-Path $repoRoot 'skills'
 
 function Get-TreeHashMap([string]$RootDir) {
@@ -53,7 +53,7 @@ function Get-TreeHashMap([string]$RootDir) {
 function Copy-SkillPayload([string]$Source, [string]$Destination) {
     $null = New-Item -ItemType Directory -Path $Destination -Force
     Copy-Item -LiteralPath (Join-Path $Source 'SKILL.md') -Destination $Destination -Force
-    foreach ($sub in @('scripts', 'references')) {
+    foreach ($sub in ($payloadItems | Where-Object { $_ -ne 'SKILL.md' })) {
         $subSrc = Join-Path $Source $sub
         if (Test-Path -LiteralPath $subSrc) {
             $subDst = Join-Path $Destination $sub
@@ -156,7 +156,7 @@ try {
             $driftCount++
         } else {
             $count = (Get-TreeHashMap $payload).Count
-            Write-Host "[MATCH] $name @ $tag ($count adapted payload files SHA256 verified)" -ForegroundColor Green
+            Write-Host "[MATCH] $name @ $tag ($commit, $count adapted payload files SHA256 verified)" -ForegroundColor Green
         }
     }
     if ($driftCount -gt 0) { throw "Sync verification failed for $driftCount specialist(s)." }

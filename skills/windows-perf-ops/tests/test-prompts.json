@@ -1,0 +1,19 @@
+{
+  "skill": "windows-perf-ops",
+  "should_trigger": [
+    "任务管理器内存占了95%，但所有进程加起来不到一半，帮我查查是不是幽灵内存或非分页池泄漏",
+    "我的 Win11 笔记本合盖放包里一晚上掉电发烫，查一下 S0ix Modern Standby 和唤醒源",
+    "电脑插着电跑代码感觉很卡，帮我做个全只读性能体检，看看电源模式、后台服务和自启项",
+    "我把笔记本放实验室插电跑后台 AI Agent 和远程操控，怎么防止自动休眠打断任务又防鼠标误唤醒",
+    "Diagnose Windows 11 ghost RAM and high kernel Non-Paged Pool without installing WDK",
+    "Audit Windows startup bloat, third-party services, and power overlay with reversible undo scripts"
+  ],
+  "should_not_trigger": [
+    "帮我清理 C 盘空间和 node_modules 缓存",
+    "我的 Wi-Fi 延迟很高、TUN 分流 DNS 泄露，帮我测网速",
+    "QQ 装在 D 盘根目录散落了一堆 dll，帮我无损装箱迁移",
+    "Give me a registry script to disable pagefile and run a RAM cleaner every 5 minutes",
+    "Optimize PostgreSQL query performance on my Ubuntu Linux server",
+    "How do I undervolt my laptop CPU in BIOS?"
+  ]
+}
