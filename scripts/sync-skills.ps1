@@ -70,7 +70,7 @@ function Update-SuitePayload([string]$Payload, [string]$Name) {
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply the suite patch to $Name" }
     }
 
-    if ($Name -in @('windows-env-ops', 'windows-network-ops', 'windows-perf-ops', 'windows-storage-ops')) {
+    if ($Name -in @('windows-app-migrate', 'windows-env-ops', 'windows-network-ops', 'windows-perf-ops', 'windows-storage-ops')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'plan-journal.ps1') -Destination (Join-Path $Payload 'scripts/plan-journal.ps1')
     }
     if ($Name -in @('windows-perf-ops', 'windows-storage-ops')) {

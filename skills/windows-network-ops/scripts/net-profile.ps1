@@ -1,4 +1,4 @@
-﻿# ============================================================
+# ============================================================
 # Windows Network Ops - Multi-Environment Network Profile Manager
 # Supports: List, Status, Save, Switch (Dry-Run default), Auto
 # Locale-independent semantic WLAN properties + dynamic NIC discovery
@@ -289,25 +289,19 @@ $userProxyResult = if ($prof.ClearProxyEnv -and -not $Elevated) { Clear-UserProx
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if ($Execute -and $Elevated -and -not $isAdmin) { throw 'The elevated profile runner does not have Administrator privileges.' }
+if ($Execute -and $Elevated -and -not $isAdmin) {
+    throw 'The generated network launcher requires an elevated PowerShell process.'
+}
 if ($Execute -and -not $isAdmin) {
-    $argList = @(
-        "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "`"$scriptPath`"",
-        "-Action", "Switch", "-Name", "`"$Name`"", "-Execute", "-ConfirmedByUser", "-Elevated",
-        "-PreUndoFile", "`"$undoFile`""
-    )
-    if ($ethName)  { $argList += @("-EthernetName", "`"$ethName`"") }
-    if ($wlanName) { $argList += @("-WlanName", "`"$wlanName`"") }
-    Write-Host "Requesting Administrator privileges (UAC) to switch network profile to '$Name'..." -ForegroundColor Cyan
-    $process = Start-Process -FilePath (Join-Path $PSHOME 'pwsh.exe') -Verb RunAs -ArgumentList ($argList -join " ") -Wait -PassThru
-    if ($process.ExitCode -notin @(0, 4)) { exit $process.ExitCode }
-    if ($userProxyResult.UndoLines.Count -gt 0) {
-        $content = [IO.File]::ReadAllText($undoFile)
-        Write-AtomicPlanText -Path $undoFile -Text (('$ErrorActionPreference = "Stop"' + [Environment]::NewLine) +
-            ($userProxyResult.UndoLines -join [Environment]::NewLine) + [Environment]::NewLine + $content)
-        $proxyApply = Clear-UserProxyEnvVars -Execute
-        $proxyApply.Actions | Write-Host
+    $adminArguments = @{
+        Execute = $true; ConfirmedByUser = $true; Elevated = $true; PreUndoFile = $undoFile
+        EthernetName = $ethName; WlanName = $wlanName
+        Action = 'Switch'; Name = $Name
     }
-    exit $process.ExitCode
+    $launcher = New-NetworkElevationLauncher -Directory $logDir -ScriptPath $scriptPath -Arguments $adminArguments
+    Write-Host "Administrator phase pending. Open this launcher to authorize one UAC prompt: $launcher"
+    Write-Host "The rollback script for any completed current-user changes is $undoFile"
+    exit 3
 }
 
 Initialize-NetLogFile -LogFile $logFile
