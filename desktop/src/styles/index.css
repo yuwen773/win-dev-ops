@@ -114,3 +114,74 @@ html[data-reduce-transparency="true"] *::after {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
+
+/* Custom slim translucent scrollbars matching glass aesthetic */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+}
+
+html[data-theme="light"] * {
+  scrollbar-color: rgba(15, 23, 42, 0.22) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.36);
+}
+
+html[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.18);
+}
+
+html[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.34);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Readable semantic status badges across dark & light glass themes */
+.wdo-badge-green {
+  background: rgba(16, 185, 129, 0.16);
+  color: var(--wdo-status-green);
+}
+
+.wdo-badge-yellow {
+  background: rgba(245, 158, 11, 0.18);
+  color: var(--wdo-status-yellow);
+}
+
+.wdo-badge-red {
+  background: rgba(244, 63, 94, 0.18);
+  color: var(--wdo-status-red);
+}
+
+.wdo-badge-unknown {
+  background: rgba(148, 163, 184, 0.18);
+  color: var(--wdo-status-unknown);
+}
+
+.wdo-chip {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme="light"] .wdo-chip {
+  background: rgba(15, 23, 42, 0.05);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+}

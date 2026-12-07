@@ -15,6 +15,7 @@ vi.mock("../engine/client", () => ({
     executePlan: vi.fn(),
     queryRun: vi.fn(),
     undoRun: vi.fn(),
+    quarantineAction: vi.fn(),
   },
   subscribeSteps: vi.fn(async () => () => {}),
 }));
@@ -80,9 +81,37 @@ beforeEach(() => {
   vi.mocked(engine.executePlan).mockReset();
   vi.mocked(engine.queryRun).mockReset();
   vi.mocked(engine.undoRun).mockReset();
+  vi.mocked(engine.quarantineAction).mockReset();
 });
 
 describe("ExecutionDrawer", () => {
+  it("shows a run with missing liveness evidence as needing verification", async () => {
+    vi.mocked(engine.queryRun).mockResolvedValue({ exit_code: 0, message: null, document: {
+      ...fixture("run-uac-cancelled-after-user"), status: "RUNNING", observation: "NEEDS_VERIFICATION",
+      reason_code: "RUN_STATE_UNVERIFIED", rollback: { availability: "full" },
+    } });
+    render(<PreferencesProvider><ExecutionDrawer open onOpenChange={vi.fn()} draftPath={null} recordedRun={PREVIEW_ID} /></PreferencesProvider>);
+    expect(await screen.findByText(/Run status: Needs verification/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo this run" })).toBeNull();
+  });
+  it("confirms permanent purge in the drawer and invalidates the storage audit", async () => {
+    const onMutation = vi.fn();
+    vi.mocked(engine.quarantineAction).mockResolvedValue({
+      exit_code: 0,
+      document: { ...fixture("run-uac-cancelled-after-user"), last_quarantine_action: { status: "SUCCEEDED", measured_free_bytes_delta: 4096 } },
+      message: null,
+    });
+    render(<PreferencesProvider><ExecutionDrawer open draftPath={null} onOpenChange={vi.fn()}
+      onMutation={onMutation} quarantineAction={{ runId: PREVIEW_ID, kind: "Purge", item: {
+        id: "sample", step_id: "1", size_bytes: 4096, state: "held", eligible_for_purge_at: "2026-12-01T00:00:00Z",
+        original_path: "C:\\cache", quarantine_path: "C:\\held", sha256: PLAN_SHA,
+      } }} /></PreferencesProvider>);
+    expect(engine.quarantineAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Permanently purge" }));
+    await waitFor(() => expect(onMutation).toHaveBeenCalledWith("storage"));
+    expect(engine.quarantineAction).toHaveBeenCalledWith(PREVIEW_ID, "sample", "Purge", true);
+  });
+
   it("previews, executes and undoes a run", async () => {
     vi.mocked(engine.previewPlan).mockResolvedValue({
       exit_code: 0,

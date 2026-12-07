@@ -87,38 +87,53 @@ export function TriageRadar({ report }: { report: TriageReport }) {
 export function TriageTrend({ history }: { history: HistoryEntry[] }) {
   const { t, language } = useI18n();
   const chronological = [...history].reverse();
-  const formatDate = new Intl.DateTimeFormat(language, { dateStyle: "short", timeStyle: "short" });
+  const formatDate = new Intl.DateTimeFormat(language, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const time = (record: HistoryEntry) => {
     const date = new Date(record.recordedAt);
     return Number.isFinite(date.valueOf()) ? formatDate.format(date) : record.recordedAt;
   };
   return (
-    <GlassSurface variant="regular" className="wdo-card flex flex-col gap-3 p-4">
-      <h2 className="text-sm font-semibold">{t("triage.trend")}</h2>
-      <p className="text-xs text-[var(--lg-muted)]">{t("triage.historyCount", { count: history.length })}</p>
-      {dimensions.map(([name, label]) => (
-        <div className="grid grid-cols-[7rem_minmax(0,1fr)] items-center gap-2 text-xs" key={name}>
-          <span>{t(label)}</span>
-          <div className="grid gap-px" style={{ gridTemplateColumns: `repeat(${history.length}, minmax(2px, 1fr))` }}>
-            {chronological.map((entry, index) => {
-              const status = entry.report.pillars.find(pillar => pillar.pillar === name)?.status ?? "UNKNOWN";
-              return (
-                <span
-                  key={`${entry.recordedAt}-${index}`}
-                  className="h-3 rounded-sm"
-                  style={{ backgroundColor: `var(--wdo-status-${status.toLowerCase()}, var(--wdo-status-unknown))` }}
-                  title={`${time(entry)} · ${status} · ${entry.engineVersion}`}
-                  role="img"
-                  aria-label={`${time(entry)} · ${status}`}
-                />
-              );
-            })}
-          </div>
-        </div>
-      ))}
-      <div className="flex flex-wrap justify-between gap-2 text-xs text-[var(--lg-muted)]">
-        <span>{time(chronological[0])}</span><span>{time(history[0])}</span>
+    <GlassSurface variant="regular" className="wdo-card flex flex-col justify-between gap-3 p-5">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">{t("triage.trend")}</h2>
+        <span className="text-xs text-[var(--lg-muted)]">{t("triage.historyCount", { count: history.length })}</span>
       </div>
+      {history.length < 2 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-xl bg-current/5 px-4 py-8 text-center">
+          <p className="max-w-xs text-xs text-[var(--lg-muted)]">
+            {t("triage.trendNeedMore", { count: history.length })}
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-col gap-2.5">
+            {dimensions.map(([name, label]) => (
+              <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-2.5 text-xs" key={name}>
+                <span className="truncate">{t(label)}</span>
+                <div className="grid gap-1" style={{ gridTemplateColumns: `repeat(${history.length}, minmax(4px, 1fr))` }}>
+                  {chronological.map((entry, index) => {
+                    const status = entry.report.pillars.find(pillar => pillar.pillar === name)?.status ?? "UNKNOWN";
+                    return (
+                      <span
+                        key={`${entry.recordedAt}-${index}`}
+                        className="h-2.5 rounded-full"
+                        style={{ backgroundColor: `var(--wdo-status-${status.toLowerCase()}, var(--wdo-status-unknown))` }}
+                        title={`${time(entry)} · ${status} · ${entry.engineVersion}`}
+                        role="img"
+                        aria-label={`${time(entry)} · ${status}`}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap justify-between gap-2 text-[11px] text-[var(--lg-muted)]">
+            <span>{time(chronological[0])}</span>
+            <span>{time(history[0])}</span>
+          </div>
+        </>
+      )}
     </GlassSurface>
   );
 }

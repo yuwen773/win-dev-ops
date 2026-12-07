@@ -33,7 +33,13 @@ fn candidate_paths() -> Vec<PathBuf> {
 }
 
 fn probe_version(path: &Path) -> Option<String> {
-    let output = Command::new(path)
+    let mut command = Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let output = command
         .args(["-NoLogo", "-NoProfile", "-Command", "$PSVersionTable.PSVersion.ToString()"])
         .output()
         .ok()?;

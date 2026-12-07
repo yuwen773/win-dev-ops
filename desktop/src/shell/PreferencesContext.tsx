@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import type { Language } from "../i18n/dict";
+import { setSurfaceTransparency } from "../ui/primitives/surfacePreferences";
 
 export type Theme = "dark" | "light";
 
@@ -60,11 +61,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     root.dataset.theme = preferences.theme;
     root.lang = preferences.language;
     root.dataset.reduceTransparency = String(preferences.reduceTransparency);
-    if (preferences.reduceTransparency) {
-      root.setAttribute("data-glisse-refraction", "off");
-    } else {
-      root.removeAttribute("data-glisse-refraction");
-    }
+    setSurfaceTransparency(root, preferences.reduceTransparency);
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(preferences));
     } catch {

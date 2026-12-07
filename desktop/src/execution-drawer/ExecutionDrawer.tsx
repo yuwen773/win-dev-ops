@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
   Checkbox,
@@ -12,16 +12,46 @@ import {
   Progress,
   Spinner,
 } from "../ui/primitives";
-import { engine, subscribeSteps, type EngineOutcome, type StepEvent } from "../engine/client";
+import {
+  engine,
+  subscribeSteps,
+  type AdminStorageAction,
+  type EngineOutcome,
+  type InboxRequest,
+  type Specialist,
+  type StepEvent,
+} from "../engine/client";
 import { parsePreview, parseRun } from "../contracts/parse";
-import type { PreviewAction, StoragePreview, StorageRun } from "../contracts/types";
+import type { Domain, PreviewAction, QuarantineItem, StoragePreview, StorageRun } from "../contracts/types";
 import { formatBytes } from "../lib/format";
 import { useI18n } from "../i18n/useI18n";
+
+export interface SpecialistDraft {
+  domain: Specialist;
+  plan: Record<string, unknown>;
+}
+
+export interface RecordedRunRef {
+  domain: Domain;
+  runId: string;
+}
+
+export interface QuarantineAction {
+  runId: string;
+  item: QuarantineItem;
+  kind: "Purge";
+}
 
 export interface ExecutionDrawerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onMutation?: (domain: Domain) => void;
   draftPath: string | null;
+  inbox?: InboxRequest | null;
+  recordedRun?: string | RecordedRunRef | null;
+  adminAction?: AdminStorageAction | null;
+  specialistPlan?: SpecialistDraft | null;
+  quarantineAction?: QuarantineAction | null;
 }
 
 type Phase = "idle" | "previewing" | "previewed" | "executing" | "executed" | "undoing" | "querying";
@@ -35,7 +65,17 @@ function toProblem(cause: unknown): Problem {
   return { message: cause instanceof Error ? cause.message : String(cause), unsupported: false };
 }
 
-export function ExecutionDrawer({ open, onOpenChange, draftPath }: ExecutionDrawerProps) {
+export function ExecutionDrawer({
+  open,
+  onOpenChange,
+  onMutation,
+  draftPath,
+  inbox,
+  recordedRun,
+  adminAction,
+  specialistPlan,
+  quarantineAction,
+}: ExecutionDrawerProps) {
   const { t } = useI18n();
   const [phase, setPhase] = useState<Phase>("idle");
   const [preview, setPreview] = useState<StoragePreview | null>(null);
@@ -44,6 +84,9 @@ export function ExecutionDrawer({ open, onOpenChange, draftPath }: ExecutionDraw
   const [runProblem, setRunProblem] = useState<Problem | null>(null);
   const [permanentConfirmed, setPermanentConfirmed] = useState(false);
   const [steps, setSteps] = useState<StepEvent[]>([]);
+  const [queryRef, setQueryRef] = useState<RecordedRunRef | null>(null);
+  const [quarantineResult, setQuarantineResult] = useState<{ measured_free_bytes_delta?: number | null } | null>(null);
+  const request = useRef(0);
 
   const applyRun = useCallback((outcome: EngineOutcome) => {
     if (outcome.document === null) {
@@ -61,89 +104,137 @@ export function ExecutionDrawer({ open, onOpenChange, draftPath }: ExecutionDraw
     setRunProblem(null);
   }, []);
 
-  const loadPreview = useCallback(async (path: string) => {
-    setPhase("previewing");
+  useEffect(() => {
+    if (!open) return;
+    const sequence = ++request.current;
     setPreview(null);
     setPreviewProblem(null);
     setRun(null);
     setRunProblem(null);
     setPermanentConfirmed(false);
     setSteps([]);
-    try {
-      const outcome = await engine.previewPlan(path);
-      if (outcome.document === null) {
-        setPreviewProblem({ message: outcome.message ?? `exit ${outcome.exit_code}`, unsupported: false });
-        setPhase("previewed");
-        return;
-      }
-      const parsed = parsePreview(outcome.document);
-      if (!parsed.ok) {
-        setPreviewProblem({ message: parsed.message, unsupported: parsed.kind === "unsupported_version" });
-        setPhase("previewed");
-        return;
-      }
-      setPreview(parsed.value);
-    } catch (cause) {
-      setPreviewProblem(toProblem(cause));
+    setQueryRef(null);
+    setQuarantineResult(null);
+    if (recordedRun) {
+      setPhase("querying");
+      const ref: RecordedRunRef = typeof recordedRun === "string"
+        ? { domain: "storage", runId: recordedRun }
+        : recordedRun;
+      setQueryRef(ref);
+      const result = ref.domain === "storage"
+        ? engine.queryRun(ref.runId)
+        : engine.querySpecialistRun(ref.domain, ref.runId);
+      void result.then(outcome => {
+        if (request.current === sequence) applyRun(outcome);
+      }).catch(cause => {
+        if (request.current === sequence) setRunProblem(toProblem(cause));
+      }).finally(() => {
+        if (request.current === sequence) setPhase("executed");
+      });
+    } else if (quarantineAction) {
+      setPhase("previewed");
+    } else if (specialistPlan || inbox || adminAction || draftPath) {
+      setPhase("previewing");
+      const result = specialistPlan ? engine.previewSpecialistPlan(specialistPlan.domain, specialistPlan.plan)
+        : inbox ? engine.previewInbox(inbox.request_id)
+        : adminAction ? engine.previewAdminStorage(adminAction)
+        : engine.previewPlan(draftPath ?? "");
+      void result.then(outcome => {
+        if (request.current !== sequence) return;
+        if (outcome.document === null) {
+          setPreviewProblem({ message: outcome.message ?? `exit ${outcome.exit_code}`, unsupported: false });
+          return;
+        }
+        const parsed = parsePreview(outcome.document);
+        if (parsed.ok) setPreview(parsed.value);
+        else setPreviewProblem({ message: parsed.message, unsupported: parsed.kind === "unsupported_version" });
+      }).catch(cause => {
+        if (request.current === sequence) setPreviewProblem(toProblem(cause));
+      }).finally(() => {
+        if (request.current === sequence) setPhase("previewed");
+      });
     }
-    setPhase("previewed");
-  }, []);
+    return () => { request.current++; };
+  }, [adminAction, applyRun, draftPath, inbox, open, quarantineAction, recordedRun, specialistPlan]);
 
-  useEffect(() => {
-    if (!open || !draftPath) return;
-    void loadPreview(draftPath);
-  }, [open, draftPath, loadPreview]);
-
-  useEffect(() => {
-    if (phase !== "executing") return;
-    let unlisten: (() => void) | undefined;
-    let cancelled = false;
-    void subscribeSteps((event) => {
-      setSteps((current) => [...current, event]);
-    }).then((stop) => {
-      if (cancelled) stop();
-      else unlisten = stop;
-    });
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, [phase]);
+  const applyQuarantine = async () => {
+    if (!quarantineAction || phase !== "previewed") return;
+    const { runId, item, kind } = quarantineAction;
+    setPhase("executing");
+    setQueryRef({ domain: "storage", runId });
+    try {
+      const outcome = await engine.quarantineAction(runId, item.id, kind, true);
+      const action = (outcome.document as StorageRun | null)?.last_quarantine_action;
+      if (!action || action.status !== "REJECTED") onMutation?.("storage");
+      applyRun(outcome);
+      if (outcome.exit_code !== 0 || action?.status !== "SUCCEEDED") {
+        setRunProblem({ message: action?.reason_code ?? outcome.message ?? `exit ${outcome.exit_code}`, unsupported: false });
+      } else {
+        setQuarantineResult(action);
+      }
+    } catch (cause) {
+      onMutation?.("storage");
+      setRunProblem(toProblem(cause));
+    } finally {
+      setPhase("executed");
+    }
+  };
 
   const execute = useCallback(async () => {
     if (!preview) return;
     setPhase("executing");
     setSteps([]);
+    let stop: (() => void) | undefined;
+    let submitted = false;
     try {
-      applyRun(await engine.executePlan(preview.preview_id, preview.plan_sha256, permanentConfirmed));
+      stop = await subscribeSteps(event => {
+        if (event.run_id === preview.preview_id) setSteps(current => [...current, event]);
+      });
+      setQueryRef({ domain: preview.domain, runId: preview.preview_id });
+      submitted = true;
+      const outcome = preview.domain === "storage"
+        ? await engine.executePlan(preview.preview_id, preview.plan_sha256, permanentConfirmed)
+        : await engine.executeSpecialistPlan(preview.domain, preview.preview_id, preview.plan_sha256, permanentConfirmed);
+      applyRun(outcome);
+      const result = parseRun(outcome.document);
+      if (!result.ok || !["REJECTED", "CANCELLED"].includes(result.value.status)) onMutation?.(preview.domain);
     } catch (cause) {
+      if (submitted) onMutation?.(preview.domain);
       setRun(null);
       setRunProblem(toProblem(cause));
-    }
+    } finally { stop?.(); }
     setPhase("executed");
-  }, [applyRun, permanentConfirmed, preview]);
+  }, [applyRun, onMutation, permanentConfirmed, preview]);
 
   const undo = useCallback(async () => {
     if (!run) return;
     setPhase("undoing");
     try {
-      applyRun(await engine.undoRun(run.run_id));
+      const outcome = run.domain === "storage"
+        ? await engine.undoRun(run.run_id)
+        : await engine.undoSpecialistRun(run.domain, run.run_id);
+      applyRun(outcome);
+      onMutation?.(run.domain);
     } catch (cause) {
+      onMutation?.(run.domain);
       setRunProblem(toProblem(cause));
     }
     setPhase("executed");
-  }, [applyRun, run]);
+  }, [applyRun, onMutation, run]);
 
   const query = useCallback(async () => {
-    if (!run) return;
+    if (!queryRef) return;
     setPhase("querying");
     try {
-      applyRun(await engine.queryRun(run.run_id));
+      const outcome = queryRef.domain === "storage"
+        ? await engine.queryRun(queryRef.runId)
+        : await engine.querySpecialistRun(queryRef.domain, queryRef.runId);
+      applyRun(outcome);
     } catch (cause) {
       setRunProblem(toProblem(cause));
     }
     setPhase("executed");
-  }, [applyRun, run]);
+  }, [applyRun, queryRef]);
 
   const needsPermanentConfirmation = useMemo(
     () => preview?.actions.some((action) => action.requires_permanent_confirmation) ?? false,
@@ -157,8 +248,10 @@ export function ExecutionDrawer({ open, onOpenChange, draftPath }: ExecutionDraw
   const canUndo =
     phase === "executed" &&
     run !== null &&
-    run.undo_status === undefined &&
-    run.rollback.availability !== "none";
+    run.observation !== "ACTIVE" &&
+    run.observation !== "NEEDS_VERIFICATION" &&
+    run.undo_status !== "SUCCEEDED" &&
+    (run.rollback.availability === "full" || run.rollback.availability === "partial");
   const totalSteps = preview?.actions.length ?? 0;
   const seenSteps = new Set(steps.map((step) => step.step_id)).size;
   const undoLabel = phase === "undoing" ? t("drawer.undoing") : t("drawer.undo");
@@ -166,14 +259,16 @@ export function ExecutionDrawer({ open, onOpenChange, draftPath }: ExecutionDraw
   return (
     <Modal open={open} onOpenChange={onOpenChange} dismissible={false} closeButton={false} size="md">
       <ModalHeader>
-        <ModalTitle>{t("drawer.title")}</ModalTitle>
-        <ModalClose />
+        <ModalTitle>{t(quarantineAction ? "vault.confirmPurge" : "drawer.title")}</ModalTitle>
+        {phase !== "executing" && phase !== "undoing" && <ModalClose />}
       </ModalHeader>
       <ModalBody>
         <div className="flex flex-col gap-4">
-          {phase === "previewing" && <Spinner aria-label={t("drawer.previewing")} />}
+          {inbox && <p className="text-xs">{t("inbox.source", { name: inbox.submitted_by, time: inbox.submitted_at })}</p>}
+          {preview?.approvable && preview.actions.some(action => action.scope === "admin") && <p className="text-xs">{t("storage.adminUac")}</p>}
+          {(phase === "previewing" || phase === "querying") && <Spinner aria-label={t(phase === "querying" ? "drawer.querying" : "drawer.previewing")} />}
           {previewProblem && (
-            <p className="text-sm">
+            <p role="alert" className="text-sm text-[var(--wdo-status-red)]">
               {previewProblem.unsupported ? t("common.unsupportedVersion") : t("drawer.previewFailed")}
               {" — "}
               {previewProblem.message}
@@ -212,8 +307,11 @@ export function ExecutionDrawer({ open, onOpenChange, draftPath }: ExecutionDraw
             </>
           )}
           {run && <RunView run={run} />}
+          {quarantineAction && <p className="break-all text-sm">{quarantineAction.item.original_path}</p>}
+          {quarantineResult && <p role="status" className="text-sm">{t("vault.diskDelta")} · {quarantineResult.measured_free_bytes_delta == null
+            ? t("common.unknown") : `${quarantineResult.measured_free_bytes_delta < 0 ? "−" : "+"}${formatBytes(Math.abs(quarantineResult.measured_free_bytes_delta), t("common.unknown"))}`}</p>}
           {runProblem && (
-            <p className="text-sm">
+            <p role="alert" className="text-sm text-[var(--wdo-status-red)]">
               {runProblem.unsupported ? t("drawer.viewOnly") : t("drawer.executeRejected")}
               {" — "}
               {runProblem.message}
@@ -222,12 +320,12 @@ export function ExecutionDrawer({ open, onOpenChange, draftPath }: ExecutionDraw
         </div>
       </ModalBody>
       <ModalFooter>
-        {run && (
+        {queryRef && (
           <Button onClick={query} disabled={phase !== "executed"}>
             {phase === "querying" ? t("drawer.querying") : t("drawer.query")}
           </Button>
         )}
-        {canUndo && (
+        {canUndo && !quarantineAction && (
           <Button onClick={undo}>
             {undoLabel}
           </Button>
@@ -241,6 +339,12 @@ export function ExecutionDrawer({ open, onOpenChange, draftPath }: ExecutionDraw
             loading={phase === "executing"}
           >
             {phase === "executing" ? t("drawer.executing") : t("drawer.execute")}
+          </Button>
+        )}
+        {quarantineAction && phase !== "executed" && (
+          <Button variant="filled" destructive onClick={applyQuarantine}
+            disabled={phase !== "previewed"} loading={phase === "executing"}>
+            {t("vault.purge")}
           </Button>
         )}
       </ModalFooter>
@@ -272,10 +376,17 @@ function ActionTable({ actions }: { actions: PreviewAction[] }) {
               <td className="py-1">{action.step_id}</td>
               <td className="py-1 break-all">{action.target}</td>
               <td className="py-1">
-                {action.before.state}
+                {action.before.pagefile?.automatic ? t("storage.pageAuto")
+                  : Array.isArray(action.before.pagefile?.settings) && action.before.pagefile.settings.length > 0
+                    ? action.before.pagefile.settings.map(setting => `${setting.path} · ${setting.initial_mb}–${setting.maximum_mb} MB`).join("; ")
+                    : action.before.state}
                 {action.before.size_bytes === undefined ? "" : ` · ${formatBytes(action.before.size_bytes, unknown)}`}
               </td>
-              <td className="py-1">{action.after.state}</td>
+              <td className="py-1">
+                {action.type === "compact_vhdx" ? t("storage.vhdx")
+                  : action.after.pending_reboot ? `${action.after.initial_mb}–${action.after.maximum_mb} MB · ${t("storage.pendingReboot")}`
+                    : action.after.state}
+              </td>
               <td className="py-1">{action.scope}</td>
               <td className="py-1">
                 {action.risk} · {action.reversible ? t("drawer.reversible") : t("drawer.irreversible")}
@@ -303,7 +414,7 @@ function RunView({ run }: { run: StorageRun }) {
   return (
     <GlassSurface variant="regular" className="flex flex-col gap-2 p-3">
       <p className="text-sm">
-        {t("drawer.runStatus")}: {run.status}
+        {t("drawer.runStatus")}: {run.observation === "NEEDS_VERIFICATION" ? t("drawer.runUnverified") : run.status}
         {run.reason_code && ` · ${run.reason_code}`}
       </p>
       <p className="text-xs">
@@ -333,6 +444,7 @@ function RunView({ run }: { run: StorageRun }) {
               <td className="py-1">
                 {step.status}
                 {step.undo_reason_code && ` · ${step.undo_reason_code}`}
+                {step.pending_reboot && ` · ${t("storage.pendingReboot")}`}
               </td>
               <td className="py-1">{step.reversible ? t("common.yes") : t("common.no")}</td>
               <td className="py-1 break-all">{step.target ?? unknown}</td>

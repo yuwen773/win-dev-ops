@@ -16,7 +16,8 @@ function walk(directory) {
       continue;
     }
     if (!/\.(ts|tsx|js|jsx|css)$/.test(entry)) continue;
-    if (!reference.test(readFileSync(full, "utf8"))) continue;
+    const source = readFileSync(full, "utf8");
+    if (!reference.test(source) && !/data-glisse-/.test(source)) continue;
     if (!full.startsWith(allowed + sep)) offenders.push(relative(root, full));
   }
 }

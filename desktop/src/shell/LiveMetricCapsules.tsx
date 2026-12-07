@@ -39,7 +39,7 @@ export function LiveMetricCapsules({ report }: { report: TriageReport | null }) 
       {capsules.map(({ label, value, pillar }) => {
         const status = report?.pillars.find(item => item.pillar === pillar)?.status;
         return (
-          <li key={label} className="flex items-center gap-1.5 rounded-full border border-current/20 px-2 py-1" title={`${label} ${value}`}>
+          <li key={label} className="wdo-chip flex items-center gap-1.5 rounded-full px-2.5 py-1" title={`${label} ${value}`}>
             <span className="text-[var(--lg-muted)]">{label}</span>
             <span className="max-w-36 truncate font-medium tabular-nums" style={{ color: status ? `var(--wdo-status-${status.toLowerCase()}, currentColor)` : undefined }}>{value}</span>
           </li>
