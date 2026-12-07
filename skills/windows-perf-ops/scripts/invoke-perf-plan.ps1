@@ -16,13 +16,16 @@ param(
     [Parameter(Mandatory = $true)][string]$PlanPath,
     [switch]$Execute,
     [switch]$ConfirmedByUser,
-    [string]$RunsRoot
+    [string]$RunsRoot,
+    [scriptblock]$OnDesktopUserStep,
+    [switch]$AllowFixtureTargets
 )
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 . (Join-Path $PSScriptRoot 'perf-common.ps1')
 . (Join-Path $PSScriptRoot 'plan-journal.ps1')
+$script:AllowFixtureTargets = $AllowFixtureTargets.IsPresent
 
 $plan = Read-JsonFile -Path $PlanPath
 if (-not $plan.actions -or @($plan.actions).Count -eq 0) {
@@ -146,6 +149,7 @@ $undoUserPath = Join-Path $runDir 'undo.ps1'
 $undoUserHeader = @('#requires -Version 7.0', '$ErrorActionPreference = "Stop"')
 function Protect-PerfStep {
     Save-PlanUndo -Path $undoUserPath -Header $undoUserHeader -Steps $userUndoSteps.ToArray()
+    if ($OnDesktopUserStep) { & $OnDesktopUserStep $userStep 'PREPARED' $act $runDir }
     Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status 'PREPARED'
 }
 
@@ -202,8 +206,9 @@ foreach ($act in $userActions) {
             Add-RunLog "USER OK: Wrote .wslconfig at $cfgPath"
         }
         Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status 'APPLIED'
+        if ($OnDesktopUserStep) { & $OnDesktopUserStep $userStep 'APPLIED' $act $runDir }
     } catch {
-        Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status 'FAILED'
+        if (-not $OnDesktopUserStep) { Write-PlanStepStatus -Directory $runDir -Index $userStep -Type $t -Status 'FAILED' }
         throw
     }
 }
