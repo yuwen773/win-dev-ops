@@ -1,7 +1,7 @@
 {
   "name": "win-dev-ops",
   "version": "1.0.1",
-  "description": "Evidence-first Windows 10/11 developer workstation operations suite: 15-second 5-pillar read-only triage + 5 reversible specialists (Storage, Network/TUN, App Boxing, Performance/Power, Environment/PATH) with Dry-Run, single UAC, and LIFO rollback.",
+  "description": "Evidence-first Windows 10/11 developer workstation operations suite: 5-pillar read-only triage + 5 specialists (Storage, Network/TUN, App Boxing, Performance/Power, Environment/PATH) with Dry-Run, single UAC, and LIFO rollback for supported moves and configuration changes. Permanent deletion requires separate confirmation.",
   "author": {
     "name": "yuwen773"
   },
@@ -35,7 +35,7 @@
     ],
     "websiteURL": "https://github.com/yuwen773/win-dev-ops",
     "defaultPrompt": [
-      "Run a 15-second read-only 5-pillar health check on my Windows dev workstation",
+      "Run a read-only 5-pillar health check on my Windows dev workstation",
       "Diagnose Windows PATH shadowing, Store stubs, and GBK/LongPaths switches read-only",
       "Audit Ghost RAM, Non-Paged Pool, and C drive space without modifying anything"
     ],

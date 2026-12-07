@@ -6,7 +6,7 @@
 
 # Win Dev Ops Suite | Windows 开发者工作站五维运维插件全家桶
 
-> *「一次安装，打通磁盘空间、Wi-Fi/TUN 网络、散装软件装箱、幽灵内存/睡眠功耗、PATH/编码环境漂移五大维度——外加 10 秒零管理员五维分诊台与共享安全铁律，原生兼容 Antigravity、OpenAI Codex、Claude Code 与 skills.sh。」*
+> *「一次安装，打通磁盘空间、Wi-Fi/TUN 网络、散装软件装箱、幽灵内存/睡眠功耗、PATH/编码环境漂移五大维度——外加 零管理员五维分诊台（默认 25 秒探测预算）与共享安全铁律，原生兼容 Antigravity、OpenAI Codex、Claude Code 与 skills.sh。」*
 
 [![Plugin Suite](https://img.shields.io/badge/Plugin%20Suite-win--dev--ops-0ea5e9)](plugin.json)
 [![skills.sh](https://skills.sh/b/yuwen773/win-dev-ops)](https://skills.sh/yuwen773/win-dev-ops)
@@ -23,7 +23,7 @@
 
 <img src="assets/demo.gif" alt="win-dev-ops 只读五维体检与 Java 恢复演示" width="100%" />
 <sub>
-<b>10 秒预览</b> · 五维只读体检发现内存压力，实机案例展示 Java 从启动失败恢复到 Corretto 21 LTS。<br/>
+<b>演示动画</b> · 五维分诊台使用合成数据。Java 恢复过程来自工具链案例。<br/>
 🎬 <a href="https://github.com/yuwen773/win-dev-ops/releases/download/v1.0.0/win-dev-ops-promo.mp4">完整五幕 MP4（28 秒，720p / 30 fps）</a> · 由 <a href="demo/promo/index.html">HTML 舞台</a>和<a href="demo/promo/record_promo.py">导出脚本</a>生成。
 </sub>
 
@@ -35,8 +35,8 @@
 
 **`win-dev-ops`** 用一个轻量旗舰插件包一次性解决全部问题：
 - **1 个免管理员五维分诊台**（`win-dev-triage`）：报告实测、缺测与跳过状态，可写临时报告。需要处理整体健康状况时先分诊，有明确症状时直达对应专科。
-- **5 个经 Windows 11 Build 26200 实机淬炼的可逆专科 Skill**：全程 Dry-Run 预览 + 双开关授权 + 单次 UAC `.cmd` + LIFO `undo.ps1` 一键回滚。
-- **1 份克制的共享规则（`rules/AGENTS.md`，仅 24 行）**：自带 5 维路由表与 6 条跨领域硬红线，绝不膨胀上下文 Token。
+- **5 个经 Windows 11 Build 26200 实机验证的专科 Skill**：Dry-Run 预览与双开关授权，可恢复的移动和配置支持 LIFO `undo.ps1`，永久删除不可逆且须单独确认。
+- **1 份克制的共享规则（`rules/AGENTS.md`）**：自带 5 维路由表与 6 条跨领域硬红线，绝不膨胀上下文 Token。
 - **1 套四端原生清单**：同时携带 `plugin.json`（Antigravity）、`.codex-plugin/plugin.json`（OpenAI Codex）、`.claude-plugin/plugin.json` + `marketplace.json`（Claude Code）与标准 `skills/`（`skills.sh`）。
 
 ---
@@ -114,10 +114,10 @@ win-dev-ops/
 ├── .claude-plugin/
 │   ├── plugin.json                     # Claude Code Plugin 清单
 │   └── marketplace.json                # Claude Code Marketplace 清单
-├── rules/AGENTS.md                     # 24 行克制版共享路由表 + 6 条通用硬红线
+├── rules/AGENTS.md                     # 精简共享路由表 + 6 条通用硬红线
 ├── assets/{logo.svg, demo.gif}         # 插件徽标与 10 秒演示动图
 ├── skills/
-│   ├── win-dev-triage/                 # 15 秒只读五维分诊台（本仓原生）
+│   ├── win-dev-triage/                 # 只读五维分诊台（本仓原生）
 │   ├── windows-storage-ops/            # Tag 锁定同步 (@v1.1.2)
 │   ├── windows-network-ops/            # Tag 锁定同步 (@v1.0.0)
 │   ├── windows-app-migrate/            # Tag 锁定同步 (@v1.0.0)

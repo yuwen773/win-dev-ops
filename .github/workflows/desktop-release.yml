@@ -1,0 +1,108 @@
+name: Win Dev Ops Desktop Release
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "desktop/**"
+      - "skills/**"
+      - "scripts/**"
+      - ".github/workflows/desktop-release.yml"
+  push:
+    tags:
+      - "desktop-v*"
+  workflow_dispatch:
+    inputs:
+      allow_unsigned_preview:
+        description: "Build unsigned preview artifacts only (cannot be marked as official V1.0 signed release)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  release-windows:
+    name: Build & Package Windows Desktop (NSIS + Portable ZIP)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Verify 5/5 specialist skill sync
+        shell: pwsh
+        run: ./scripts/sync-skills.ps1 -SourceMode Remote -Check
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install frontend dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Verify signing credentials gate
+        if: github.event_name != 'pull_request' && inputs.allow_unsigned_preview != true
+        id: creds
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_B64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          $signed = (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_B64)) -and (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)) -and (-not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY))
+          if (-not $signed) {
+            Write-Error "BLOCKED_CREDENTIALS: Configure WINDOWS_CERT_PFX_B64, WINDOWS_CERT_PASSWORD, and TAURI_SIGNING_PRIVATE_KEY secrets for official signed release (or dispatch with allow_unsigned_preview=true for internal unsigned preview)."
+            exit 10
+          }
+          "signed=$signed" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Verify plugin
+        shell: pwsh
+        run: ./scripts/verify-plugin.ps1
+
+      - name: Import Authenticode certificate (when configured)
+        if: steps.creds.outputs.signed == 'true'
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_B64: ${{ secrets.WINDOWS_CERT_PFX_B64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_B64))
+          $pwd = ConvertTo-SecureString -String $env:WINDOWS_CERT_PASSWORD -Force -AsPlainText
+          $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation 'Cert:\CurrentUser\My' -Password $pwd
+          Remove-Item -LiteralPath $pfxPath -Force
+          "CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Package NSIS installer, Portable ZIP, and SHA256SUMS
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ steps.creds.outputs.signed == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ steps.creds.outputs.signed == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        run: |
+          $options = @{ OutDir = (Join-Path $PWD 'desktop/release-artifacts') }
+          if ('${{ steps.creds.outputs.signed }}' -eq 'true') { $options.RequireSigned = $true }
+          ./desktop/scripts/package-release.ps1 @options
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.creds.outputs.signed == 'true' && 'win-dev-ops-desktop-windows-x64' || 'win-dev-ops-desktop-unsigned-preview-windows-x64' }}
+          path: desktop/release-artifacts/*
+          if-no-files-found: error

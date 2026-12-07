@@ -1,4 +1,4 @@
-# Win Dev Ops Desktop（M1a）
+# Win Dev Ops Desktop
 
 Tauri v2 + React 19 + TypeScript + Tailwind v4 + Glisse。诊断规则、阈值、执行与回滚都留在 PowerShell 7 引擎里，Rust 只做调用编排，UI 只展示引擎 JSON。
 
@@ -12,8 +12,14 @@ Tauri v2 + React 19 + TypeScript + Tailwind v4 + Glisse。诊断规则、阈值�
 
 - `npm run dev` — Vite 开发服务器，访问 http://localhost:1420
 - `npm run tauri dev` — 启动桌面外壳（需要 Rust 与 MSVC）
-- `npm run verify` — typecheck、Glisse 隔离检查、单元测试、生产构建
-- `npm run tauri build` — 打包（M3 才启用 bundle）
+- `npm run verify` — typecheck、Glisse 隔离检查、单元测试、生产构建和前端体积门禁
+- `pwsh.exe -NoLogo -NoProfile -File ./scripts/package-release.ps1 -Offline` — 使用已缓存依赖打包 NSIS、Portable ZIP 和 SHA-256 清单
+
+## 无签名预发布验收
+
+- 本机已验证双包完整性、SHA-256、随包技能内容、启动冒烟，以及模拟缺少 PowerShell 7 时的引导。
+- 干净 Windows 普通用户验收：**未验证**。包括 NSIS 安装、启动、卸载，Portable 解压启动，以及实际安装 PowerShell 7 后在原窗口重新探测。
+- Portable 需要已安装 WebView2。NSIS 在系统缺少 WebView2 时使用在线引导安装。
 
 ## 为什么不能直接双击 `index.html`
 

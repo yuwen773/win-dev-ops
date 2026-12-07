@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
     "check:isolation": "node scripts/check-glisse-isolation.mjs",
-    "verify": "npm run typecheck && npm run check:isolation && npm run test && npm run build",
+    "check:size": "node scripts/check-bundle-size.mjs",
+    "verify": "npm run typecheck && npm run check:isolation && npm run test && npm run build && npm run check:size",
     "tauri": "tauri"
   },
   "dependencies": {
