@@ -2721,7 +2721,7 @@ index fc46c7e..06f51f2 100644
          throw "Undo failed to restore directory or config state!"
      }
 diff --git a/scripts/safe-fs.ps1 b/scripts/safe-fs.ps1
-index 5bc7e13..c0b1870 100644
+index 5bc7e13..2eea2fe 100644
 --- a/scripts/safe-fs.ps1
 +++ b/scripts/safe-fs.ps1
 @@ -1,4 +1,4 @@
@@ -2730,22 +2730,73 @@ index 5bc7e13..c0b1870 100644
  <#
  .SYNOPSIS
      Safe Windows PowerShell 5.1 file, process, env, git-worktree, and console primitives (v2).
-@@ -99,9 +99,43 @@ function Move-DirAtomic {
+@@ -99,9 +99,94 @@ function Move-DirAtomic {
      }
  }
  
++if (-not ('WinDevOps.StoragePath' -as [type])) {
++    Add-Type -TypeDefinition @'
++using System;
++using System.Text;
++using System.Runtime.InteropServices;
++
++namespace WinDevOps
++{
++    public static class StoragePath
++    {
++        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
++        private static extern uint GetLongPathName(string shortPath, StringBuilder longPath, uint bufferLength);
++
++        public static string ExpandExistingPath(string path)
++        {
++            string input = path.StartsWith(@"\\?\") || path.Length < 248 ? path : @"\\?\" + path;
++            uint capacity = (uint)Math.Max(input.Length + 1, 260);
++            var buffer = new StringBuilder((int)capacity);
++            uint length = GetLongPathName(input, buffer, capacity);
++            if (length == 0) return path;
++            if (length >= capacity)
++            {
++                buffer = new StringBuilder((int)length + 1);
++                length = GetLongPathName(input, buffer, (uint)buffer.Capacity);
++                if (length == 0 || length >= buffer.Capacity) return path;
++            }
++            string expanded = buffer.ToString();
++            return expanded.StartsWith(@"\\?\") ? expanded.Substring(4) : expanded;
++        }
++    }
++}
++'@
++}
++
++function Expand-StorageDeletionPath([string]$Path) {
++    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
++    $suffix = [Collections.Generic.List[string]]::new()
++    $current = $full
++    while (-not [IO.Directory]::Exists($current) -and -not [IO.File]::Exists($current)) {
++        $parent = [IO.Path]::GetDirectoryName($current)
++        if (-not $parent -or $parent -eq $current) { return $full }
++        $suffix.Add([IO.Path]::GetFileName($current))
++        $current = $parent
++    }
++    $expanded = [WinDevOps.StoragePath]::ExpandExistingPath($current)
++    for ($index = $suffix.Count - 1; $index -ge 0; $index--) {
++        $expanded = [IO.Path]::Combine($expanded, $suffix[$index])
++    }
++    return [IO.Path]::GetFullPath($expanded).TrimEnd('\')
++}
++
 +function Assert-StorageDeletionPath {
 +    param([Parameter(Mandatory = $true)][string]$Path)
 +    $candidate = if ($Path.StartsWith('\\?\')) { $Path.Substring(4) } else { $Path }
 +    if ($candidate -notmatch '^[A-Za-z]:\\[^\\]' -or $candidate.Substring(2) -match '[:*?"<>|/\x00-\x1f]') {
 +        throw 'Protected or invalid deletion target.'
 +    }
-+    foreach ($segment in $candidate.Substring(3).TrimEnd('\').Split('\')) {
++    $full = Expand-StorageDeletionPath $candidate
++    foreach ($segment in $full.Substring(3).TrimEnd('\').Split('\')) {
 +        if (-not $segment -or $segment -match '(?i)[. ]$|~\d+(?:\.[^.]+)?$|^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)') {
 +            throw 'Protected or invalid deletion target.'
 +        }
 +    }
-+    $full = [IO.Path]::GetFullPath($candidate).TrimEnd('\')
 +    $profile = [Environment]::GetFolderPath('UserProfile').TrimEnd('\')
 +    $protectedTrees = @($env:windir, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432, $env:ProgramData)
 +    foreach ($tree in $protectedTrees) {
@@ -2774,7 +2825,7 @@ index 5bc7e13..c0b1870 100644
      if (-not (Test-Path -LiteralPath $Path)) { return $true }
      $cleanPath = $Path.TrimEnd('\')
      $item = Get-Item -LiteralPath $cleanPath -Force -ErrorAction SilentlyContinue
-@@ -149,26 +183,45 @@ function Remove-LongPathDir {
+@@ -149,26 +234,45 @@ function Remove-LongPathDir {
  }
  
  function Remove-FilesBestEffort {
@@ -2832,7 +2883,7 @@ index 5bc7e13..c0b1870 100644
      return [PSCustomObject]@{ Deleted = $deleted; Locked = $locked }
  }
  
-@@ -229,13 +282,24 @@ function Repair-GitWorktreesSafe {
+@@ -229,13 +333,24 @@ function Repair-GitWorktreesSafe {
  
  function Get-DirStatsFast {
      <# Multi-threaded native NTFS size + file count via robocopy /L /XJ (supports en-US & zh-CN). #>
@@ -2860,7 +2911,7 @@ index 5bc7e13..c0b1870 100644
      }
      return [PSCustomObject]@{
          Path  = $Path
-@@ -244,3 +308,314 @@ function Get-DirStatsFast {
+@@ -244,3 +359,314 @@ function Get-DirStatsFast {
          Bytes = $bytes
      }
  }
@@ -3176,7 +3227,7 @@ index 5bc7e13..c0b1870 100644
 +    return @($found.ToArray() | Sort-Object GB -Descending)
 +}
 diff --git a/scripts/invoke-storage-plan.ps1 b/scripts/invoke-storage-plan.ps1
-index a3165b3..9bcb53b 100644
+index a3165b3..07c8f20 100644
 --- a/scripts/invoke-storage-plan.ps1
 +++ b/scripts/invoke-storage-plan.ps1
 @@ -7,15 +7,31 @@
@@ -3213,16 +3264,8 @@ index a3165b3..9bcb53b 100644
  Disable-ConsoleQuickEdit
  
  function ConvertTo-PsLiteral {
-@@ -36,14 +52,25 @@ if ($actions.Count -eq 0) {
- }
- 
+@@ -38,12 +54,23 @@ if ($actions.Count -eq 0) {
  # Hard Authorization Gate
-+foreach ($action in $actions) {
-+    if ($action.type -in @('remove_longpath_dir', 'clean_cache_best_effort', 'remove_file')) {
-+        $action.path = Assert-StorageDeletionPath ([string]$action.path)
-+    }
-+}
-+
  $isRealRun = ($Execute.IsPresent -and $ConfirmedByUser.IsPresent)
  if ($Execute.IsPresent -and -not $ConfirmedByUser.IsPresent) {
 -    Write-Error "AUTHORIZATION GATE BLOCKED: -Execute requires explicit -ConfirmedByUser after user approval via AskUserQuestion/confirmation."
@@ -3235,6 +3278,12 @@ index a3165b3..9bcb53b 100644
      exit 2
  }
  
++foreach ($action in $actions) {
++    if ($action.type -in @('remove_longpath_dir', 'clean_cache_best_effort', 'remove_file')) {
++        $action.path = Assert-StorageDeletionPath ([string]$action.path)
++    }
++}
++
  $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 -$ts = Get-Date -Format 'yyyyMMdd_HHmmss'
 +$ts = '{0}_{1}' -f (Get-Date -Format 'yyyyMMdd_HHmmss'), [guid]::NewGuid().ToString('N').Substring(0, 8)

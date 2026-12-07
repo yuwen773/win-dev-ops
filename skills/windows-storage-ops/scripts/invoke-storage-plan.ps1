@@ -52,12 +52,6 @@ if ($actions.Count -eq 0) {
 }
 
 # Hard Authorization Gate
-foreach ($action in $actions) {
-    if ($action.type -in @('remove_longpath_dir', 'clean_cache_best_effort', 'remove_file')) {
-        $action.path = Assert-StorageDeletionPath ([string]$action.path)
-    }
-}
-
 $isRealRun = ($Execute.IsPresent -and $ConfirmedByUser.IsPresent)
 if ($Execute.IsPresent -and -not $ConfirmedByUser.IsPresent) {
     [Console]::Error.WriteLine("AUTHORIZATION GATE BLOCKED: -Execute requires explicit -ConfirmedByUser.")
@@ -67,6 +61,12 @@ if ($isRealRun -and -not $ConfirmPermanentDeletion -and
     @($actions | Where-Object { $_.disposition -eq 'permanent' }).Count -gt 0) {
     [Console]::Error.WriteLine('Permanent deletion requires -ConfirmPermanentDeletion. No plan actions were executed.')
     exit 2
+}
+
+foreach ($action in $actions) {
+    if ($action.type -in @('remove_longpath_dir', 'clean_cache_best_effort', 'remove_file')) {
+        $action.path = Assert-StorageDeletionPath ([string]$action.path)
+    }
 }
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)

@@ -99,18 +99,69 @@ function Move-DirAtomic {
     }
 }
 
+if (-not ('WinDevOps.StoragePath' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+
+namespace WinDevOps
+{
+    public static class StoragePath
+    {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetLongPathName(string shortPath, StringBuilder longPath, uint bufferLength);
+
+        public static string ExpandExistingPath(string path)
+        {
+            string input = path.StartsWith(@"\\?\") || path.Length < 248 ? path : @"\\?\" + path;
+            uint capacity = (uint)Math.Max(input.Length + 1, 260);
+            var buffer = new StringBuilder((int)capacity);
+            uint length = GetLongPathName(input, buffer, capacity);
+            if (length == 0) return path;
+            if (length >= capacity)
+            {
+                buffer = new StringBuilder((int)length + 1);
+                length = GetLongPathName(input, buffer, (uint)buffer.Capacity);
+                if (length == 0 || length >= buffer.Capacity) return path;
+            }
+            string expanded = buffer.ToString();
+            return expanded.StartsWith(@"\\?\") ? expanded.Substring(4) : expanded;
+        }
+    }
+}
+'@
+}
+
+function Expand-StorageDeletionPath([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $suffix = [Collections.Generic.List[string]]::new()
+    $current = $full
+    while (-not [IO.Directory]::Exists($current) -and -not [IO.File]::Exists($current)) {
+        $parent = [IO.Path]::GetDirectoryName($current)
+        if (-not $parent -or $parent -eq $current) { return $full }
+        $suffix.Add([IO.Path]::GetFileName($current))
+        $current = $parent
+    }
+    $expanded = [WinDevOps.StoragePath]::ExpandExistingPath($current)
+    for ($index = $suffix.Count - 1; $index -ge 0; $index--) {
+        $expanded = [IO.Path]::Combine($expanded, $suffix[$index])
+    }
+    return [IO.Path]::GetFullPath($expanded).TrimEnd('\')
+}
+
 function Assert-StorageDeletionPath {
     param([Parameter(Mandatory = $true)][string]$Path)
     $candidate = if ($Path.StartsWith('\\?\')) { $Path.Substring(4) } else { $Path }
     if ($candidate -notmatch '^[A-Za-z]:\\[^\\]' -or $candidate.Substring(2) -match '[:*?"<>|/\x00-\x1f]') {
         throw 'Protected or invalid deletion target.'
     }
-    foreach ($segment in $candidate.Substring(3).TrimEnd('\').Split('\')) {
+    $full = Expand-StorageDeletionPath $candidate
+    foreach ($segment in $full.Substring(3).TrimEnd('\').Split('\')) {
         if (-not $segment -or $segment -match '(?i)[. ]$|~\d+(?:\.[^.]+)?$|^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)') {
             throw 'Protected or invalid deletion target.'
         }
     }
-    $full = [IO.Path]::GetFullPath($candidate).TrimEnd('\')
     $profile = [Environment]::GetFolderPath('UserProfile').TrimEnd('\')
     $protectedTrees = @($env:windir, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramW6432, $env:ProgramData)
     foreach ($tree in $protectedTrees) {

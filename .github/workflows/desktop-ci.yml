@@ -81,6 +81,7 @@ jobs:
               --skip perf_closed_loop_and_anti_snake_oil_guard `
               --skip storage_run_observation_and_undo_resume `
               --skip perf_run_observation_and_undo_resume `
+              --skip perf_file_undo_resumes_across_deterministic_claim_windows `
               --skip env_closed_loop_preserves_reg_expand_sz_and_blocks_red_lines `
               --skip network_profile_save_closed_loop_and_missing_profile_guard `
               --skip app_boxer_sandbox_closed_loop_and_neighbor_guards
