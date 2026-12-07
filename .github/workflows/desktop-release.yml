@@ -56,8 +56,21 @@ jobs:
         working-directory: desktop
         run: npm ci
 
+      - name: Resolve release mode
+        id: mode
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          DISPATCH_UNSIGNED: ${{ inputs.allow_unsigned_preview }}
+        run: |
+          $dispatchUnsigned = $env:EVENT_NAME -eq 'workflow_dispatch' -and $env:DISPATCH_UNSIGNED -eq 'true'
+          $tagUnsigned = $env:EVENT_NAME -eq 'push' -and $env:REF_NAME -match '^desktop-v[0-9].*-preview\.[0-9]+$'
+          $unsignedPreview = $dispatchUnsigned -or $tagUnsigned
+          "unsigned_preview=$($unsignedPreview.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - name: Verify signing credentials gate
-        if: github.event_name != 'pull_request' && inputs.allow_unsigned_preview != true
+        if: github.event_name != 'pull_request' && steps.mode.outputs.unsigned_preview != 'true'
         id: creds
         shell: pwsh
         env:
