@@ -63,9 +63,26 @@ function Copy-SkillPayload([string]$Source, [string]$Destination) {
     }
 }
 
+function Protect-UpstreamPayload([string]$Payload) {
+    # Normalise personal path segments and legacy banned-regex literals in the
+    # upstream snapshot before applying the scrubbed suite patch, so public
+    # patch files never carry personal data (audit K-D5).
+    foreach ($file in Get-ChildItem -LiteralPath $Payload -Recurse -File -Include '*.ps1', '*.md', '*.json') {
+        $original = [System.IO.File]::ReadAllText($file.FullName)
+        $updated = $original -replace '(?i)([A-Za-z]:\\+Users\\+)(?!(?:Public|DevUser|Example)\b)[A-Za-z0-9._-]+', '${1}DevUser'
+        $updated = [regex]::Replace($updated, '(?m)^(\s*\$bannedRegex = ).*', '$1''REDACTED_UPSTREAM''')
+        if ($updated -cne $original) {
+            $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
+            $hasBom = $bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191
+            [System.IO.File]::WriteAllText($file.FullName, $updated, [System.Text.UTF8Encoding]::new($hasBom))
+        }
+    }
+}
+
 function Update-SuitePayload([string]$Payload, [string]$Name) {
     $patch = Join-Path $PSScriptRoot "patches/$Name.patch"
     if (Test-Path -LiteralPath $patch) {
+        Protect-UpstreamPayload $Payload
         & git -c core.autocrlf=false -C $Payload apply --ignore-space-change --whitespace=nowarn $patch
         if ($LASTEXITCODE -ne 0) { throw "Failed to apply the suite patch to $Name" }
     }
@@ -126,13 +143,17 @@ try {
         if ($name -notmatch '^windows-[a-z-]+$' -or $commit -notmatch '^[0-9a-f]{40}$') {
             throw 'Every specialist must specify a valid name and a full commit SHA.'
         }
+        if ($tag -notmatch '^v\d+\.\d+\.\d+$' -or
+            $spec.repo -notmatch '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git$') {
+            throw 'Every specialist must specify an https GitHub repository URL and a vX.Y.Z tag.'
+        }
         $dstDir = Join-Path $skillsDir $name
         if ($SourceMode -eq 'Local') {
             $srcDir = Join-Path $LocalParentDir $name
             if (-not (Test-Path -LiteralPath $srcDir)) { throw "Missing local source for $name." }
         } else {
             $srcDir = Join-Path $scratch $name
-            & git -c core.autocrlf=false clone --depth 1 --branch $tag -- $spec.repo $srcDir 2>&1 | Out-Null
+            & git -c protocol.allow=never -c protocol.https.allow=always -c core.autocrlf=false clone --depth 1 --branch $tag -- $spec.repo $srcDir 2>&1 | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "Failed to fetch $name at $tag." }
         }
         $head = (& git -C $srcDir rev-parse --verify HEAD 2>$null)

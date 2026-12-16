@@ -50,7 +50,7 @@ function worktreeStatusLabel(status: string, zh: boolean): { text: string; cls: 
   if (status.includes("PRUNABLE") || status.includes("MISSING")) {
     return { text: zh ? "失效可清理" : "Prunable", cls: "wdo-badge-red" };
   }
-  return { text: status, cls: "wdo-badge-unknown" };
+  return { text: zh ? "未知" : "Unknown", cls: "wdo-badge-unknown" };
 }
 
 function isCacheDirQuarantinable(finding: StorageFinding): boolean {
@@ -91,6 +91,10 @@ export function StorageStudio({ onDraftReady, onAdminReady, onNavigate }: Storag
     setProblem(null);
     try {
       const outcome = await engine.runStorageAudit();
+      if (outcome.contract_error) {
+        setProblem({ message: outcome.contract_error, unsupported: false });
+        return;
+      }
       if (outcome.document === null) {
         setProblem({ message: outcome.message ?? `exit ${outcome.exit_code}`, unsupported: false });
         return;
@@ -174,7 +178,7 @@ export function StorageStudio({ onDraftReady, onAdminReady, onNavigate }: Storag
           {stale && (
             <span className="wdo-badge-yellow inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px]">
               <RefreshCw size={11} />
-              {zh ? "刚执行过变更，建议刷新" : "Changed — refresh recommended"}
+              {t("common.staleRefresh")}
             </span>
           )}
           <Button variant="filled" onClick={runAudit} disabled={running} loading={running}>
@@ -446,7 +450,7 @@ export function StorageStudio({ onDraftReady, onAdminReady, onNavigate }: Storag
             <h2 className="text-sm font-semibold">{t("storage.draft")}</h2>
             <label className="flex flex-col gap-1 text-xs">
               {t("storage.draftPath")}
-              <Input value={path} onValueChange={setPath} placeholder="C:\Users\...\sample.txt" />
+              <Input value={path} onValueChange={setPath} placeholder="C:\Users\<user>\sample.txt" />
             </label>
             <p className="text-xs text-[var(--lg-muted)]">{t("storage.draftPathHint")}</p>
             <div className="flex flex-wrap items-center gap-3">

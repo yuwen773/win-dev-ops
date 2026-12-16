@@ -31,7 +31,8 @@ pub fn list_runs(local_data: &Path, storage_logs: &Path, isolated_work_dir: Opti
         ("apps", specialist_root("windows-app-migrate")),
     ];
     for (domain, log_root) in structured_roots {
-        for (id, directory, changed) in directories(&log_root.join("desktop-runs"))? {
+        let Ok(domain_runs) = directories(&log_root.join("desktop-runs")) else { continue };
+        for (id, directory, changed) in domain_runs {
             if id.len() != 32 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) { continue; }
             let bytes = match read_record(&directory.join("run-manifest.json")) {
                 Ok(Some(bytes)) => bytes,
@@ -62,7 +63,8 @@ pub fn list_runs(local_data: &Path, storage_logs: &Path, isolated_work_dir: Opti
     for domain in ["env", "perf"] {
         if isolated_work_dir.is_some() { break; }
         let root = legacy_root(local_data, domain).expect("known legacy domain");
-        for (id, directory, recorded_at) in directories(&root)? {
+        let Ok(legacy_runs) = directories(&root) else { continue };
+        for (id, directory, recorded_at) in legacy_runs {
             let logs = LEGACY_LOGS.into_iter().filter(|name| {
                 plain_metadata(&directory.join(name)).is_ok_and(|meta| meta.is_file())
             }).collect();
@@ -105,7 +107,7 @@ fn directories(root: &Path) -> io::Result<Vec<(String, PathBuf, String)>> {
     }
     let mut result = Vec::new();
     for entry in fs::read_dir(root)? {
-        let entry = entry?;
+        let Ok(entry) = entry else { continue };
         let Ok(id) = entry.file_name().into_string() else { continue; };
         let path = entry.path();
         if !run_name(&id) { continue; }

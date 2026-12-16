@@ -86,8 +86,8 @@ impl TriageHistory {
         };
         let mut files = Vec::new();
         for entry in entries {
-            let entry = entry?;
-            if entry.file_type()?.is_file() && is_record_name(&entry.file_name().to_string_lossy())
+            let Ok(entry) = entry else { continue };
+            if entry.file_type().map(|t| t.is_file()).unwrap_or(false) && is_record_name(&entry.file_name().to_string_lossy())
             {
                 files.push(entry.path());
             }

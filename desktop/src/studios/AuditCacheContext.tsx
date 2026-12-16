@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { parseStorageAudit } from "../contracts/parse";
+import { parseAppAudit, parseEnvAudit, parseNetworkAudit, parsePerfAudit, parseStorageAudit } from "../contracts/parse";
 import type {
   AppAudit,
   Domain,
@@ -55,33 +55,33 @@ function loadInitialCache(): PersistedCache {
     const parsed = JSON.parse(raw) as unknown;
     if (!record(parsed)) return {};
     const apps = restoreEntry<AppAudit>(parsed.apps, data =>
-      [data.SourceDir, data.Keyword, data.Tier, data.TierReason].every(field => typeof field === "string") &&
-      [data.AttributedFiles, data.AttributedDirs, data.ProtectedNeighbors].every(value => rows(value, ["Name", "Type", "Reasons"])) &&
-      [data.UninstallEntries, data.HkcuClasses, data.Shortcuts, data.SparseAppx, data.FirewallRules,
-        data.Services, data.ScheduledTasks].every(Array.isArray) && rows(data.RunningProcesses, ["Name"]) && strings(data.HandleLockers));
+      parseAppAudit(data).ok && typeof data.Keyword === "string" && typeof data.IsFlatInstall === "boolean");
     return {
       storage: restoreEntry(parsed.storage, data => parseStorageAudit(data).ok),
-      perf: restoreEntry(parsed.perf, data => data.schema_version === 1 && record(data.metrics) &&
-        typeof data.metrics.handle_count === "number" && typeof data.metrics.ac_overlay_label === "string" &&
-        strings(data.metrics.wake_armed_devices) && rows(data.top_pool_tags, ["Tag"]) &&
-        rows(data.top_mem_groups, ["Name"]) && rows(data.structured_findings, ["code", "title", "severity", "remediation_class", "rationale"]) &&
-        (data.structured_findings as Record<string, unknown>[]).every(row =>
-          Array.isArray(row.candidates) && row.candidates.every(record) &&
-          Array.isArray(row.suggested_actions) && row.suggested_actions.every(record))),
-      env: restoreEntry(parsed.env, data => data.schema_version === 1 && record(data.switches) && record(data.git) &&
-        record(data.path_topology) && [data.path_topology.machine, data.path_topology.user].every(
-          plane => record(plane) && rows(plane.entries, ["raw", "expanded"])) &&
-        record(data.env_hygiene) && record(data.env_hygiene.redacted_secret_counts) &&
-        rows(data.env_hygiene.dead_env_vars, ["scope", "name", "value"]) &&
-        rows(data.machine_overrides_user, ["command", "winner"]) &&
-        (data.machine_overrides_user as Record<string, unknown>[]).every(row => strings(row.shadowed)) &&
-        rows(data.command_resolution, ["command"]) &&
-        (data.command_resolution as Record<string, unknown>[]).every(row => rows(row.candidates, ["classification", "file"])),
-      ),
-      network: restoreEntry(parsed.network, data => data.schema_version === 1 && record(data.wininet) &&
-        typeof data.winhttp === "string" && (data.wifi_scan === null || typeof data.wifi_scan === "string") &&
-        record(data.proxy_variables) && strings(data.proxy_variables.User) && strings(data.proxy_variables.Machine) &&
-        strings(data.profiles) && rows(data.tun_adapters, ["Name"])),
+      perf: restoreEntry(parsed.perf, data => {
+        const result = parsePerfAudit(data);
+        return result.ok && rows(data.top_pool_tags, ["Tag"]) && rows(data.top_mem_groups, ["Name"]) &&
+          rows(data.structured_findings, ["code", "title", "severity", "remediation_class", "rationale"]) &&
+          (data.structured_findings as Record<string, unknown>[]).every(row =>
+            Array.isArray(row.candidates) && row.candidates.every(record) &&
+            Array.isArray(row.suggested_actions) && row.suggested_actions.every(record));
+      }),
+      env: restoreEntry(parsed.env, data => {
+        if (!parseEnvAudit(data).ok) return false;
+        const topology = data.path_topology as Record<string, Record<string, unknown>>;
+        return [topology.machine, topology.user].every(plane => rows(plane.entries, ["raw", "expanded"])) &&
+          record(data.env_hygiene) && record(data.env_hygiene.redacted_secret_counts) &&
+          rows(data.env_hygiene.dead_env_vars, ["scope", "name", "value"]) &&
+          rows(data.machine_overrides_user, ["command", "winner"]) &&
+          (data.machine_overrides_user as Record<string, unknown>[]).every(row => strings(row.shadowed)) &&
+          rows(data.command_resolution, ["command"]) &&
+          (data.command_resolution as Record<string, unknown>[]).every(row => rows(row.candidates, ["classification", "file"]));
+      }),
+      network: restoreEntry(parsed.network, data =>
+        parseNetworkAudit(data).ok && (data.wifi_scan === null || typeof data.wifi_scan === "string") &&
+        strings((data.proxy_variables as Record<string, unknown>).User) &&
+        strings((data.proxy_variables as Record<string, unknown>).Machine) &&
+        rows(data.tun_adapters, ["Name"])),
       apps: apps && record(parsed.apps) && typeof parsed.apps.targetPath === "string"
         ? { ...apps, targetPath: parsed.apps.targetPath } : undefined,
     };

@@ -27,8 +27,19 @@ interface PreferencesValue extends Preferences {
 const STORAGE_KEY = "win-dev-ops.desktop.preferences";
 
 function defaultLanguage(): Language {
-  const navigatorLanguage = typeof navigator === "undefined" ? "" : navigator.language;
-  return navigatorLanguage.toLowerCase().startsWith("zh") ? "zh-CN" : "en-US";
+  if (typeof navigator === "undefined") return "en-US";
+  const candidates = navigator.languages?.length ? navigator.languages : [navigator.language];
+  for (const candidate of candidates) {
+    const tag = candidate.toLowerCase();
+    if (tag.startsWith("zh-hans") || tag === "zh-cn" || tag === "zh-sg" || tag === "zh") return "zh-CN";
+    if (tag.startsWith("zh-")) continue; // Traditional Chinese: no dictionary yet, keep looking then fall back to English
+    if (tag.startsWith("en")) return "en-US";
+  }
+  return "en-US";
+}
+
+export function textDirection(language: Language): "ltr" | "rtl" {
+  return /^(ar|he|fa|ur)/.test(language) ? "rtl" : "ltr";
 }
 
 function loadPreferences(): Preferences {
@@ -60,6 +71,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     root.dataset.theme = preferences.theme;
     root.lang = preferences.language;
+    root.dir = textDirection(preferences.language);
     root.dataset.reduceTransparency = String(preferences.reduceTransparency);
     setSurfaceTransparency(root, preferences.reduceTransparency);
     try {

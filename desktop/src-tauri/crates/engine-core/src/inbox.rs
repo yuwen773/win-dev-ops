@@ -27,6 +27,40 @@ pub struct Inbox {
     gate: Mutex<()>,
 }
 
+/// Comparable epoch-second key for RFC3339 stamps. Offsets are applied, so
+/// `+08:00` and `Z` spellings sort by instant, not lexicographically (audit C10).
+fn instant_key(value: &str) -> i64 {
+    fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+        let y_adj = if m <= 2 { y - 1 } else { y };
+        let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+        let yoe = y_adj - era * 400;
+        let mp = ((m + 9) % 12) as i64;
+        let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146097 + doe - 719468
+    }
+    let parse = |s: &str, a: usize, b: usize| s.get(a..b).and_then(|p| p.parse::<i64>().ok());
+    let (Some(y), Some(mo), Some(d), Some(h), Some(mi), Some(se)) = (
+        parse(value, 0, 4), parse(value, 5, 7), parse(value, 8, 10),
+        parse(value, 11, 13), parse(value, 14, 16), parse(value, 17, 19),
+    ) else {
+        return i64::MIN;
+    };
+    let rest = &value[19.min(value.len())..];
+    let offset: i64 = if rest.starts_with('Z') || rest.starts_with('z') {
+        0
+    } else if let Some(sign) = rest.find(['+', '-']).filter(|&i| i == 0 || rest[..i].starts_with('.')) {
+        let sign_mul: i64 = if rest.as_bytes()[sign] == b'-' { -1 } else { 1 };
+        let body = &rest[sign + 1..];
+        let oh: i64 = body.get(0..2).and_then(|p| p.parse().ok()).unwrap_or(0);
+        let om: i64 = body.get(3..5).and_then(|p| p.parse().ok()).unwrap_or(0);
+        sign_mul * (oh * 3600 + om * 60)
+    } else {
+        0
+    };
+    days_from_civil(y, mo as u32, d as u32) * 86400 + h * 3600 + mi * 60 + se - offset
+}
+
 impl Inbox {
     pub fn new(directory: PathBuf) -> Self {
         Self { directory, gate: Mutex::new(()) }
@@ -36,7 +70,9 @@ impl Inbox {
         let _guard = self.gate.lock().map_err(invalid)?;
         for state in ["pending", "completed", "rejected"] {
             let directory = self.directory.join(state);
-            fs::create_dir_all(&directory)?;
+            if !directory.exists() {
+                fs::create_dir_all(&directory)?;
+            }
             if !plain_metadata(&directory)?.is_dir() { return Err(invalid("invalid inbox directory")); }
         }
         let pending = self.directory.join("pending");
@@ -75,7 +111,7 @@ impl Inbox {
             }
             records.push(request);
         }
-        records.sort_unstable_by(|left, right| right.submitted_at.cmp(&left.submitted_at));
+        records.sort_unstable_by(|left, right| instant_key(&right.submitted_at).cmp(&instant_key(&left.submitted_at)));
         Ok(records)
     }
 

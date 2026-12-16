@@ -5,6 +5,16 @@ param([string]$EvidenceDirectory)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $schemaRoot = Join-Path $PSScriptRoot 'contracts'
+# Single contract authority: the Rust validators in engine-core (examples/contract_validate.rs).
+# JSON Schema files were retired; fixtures in tests/contracts/fixtures remain the golden samples.
+$validatorRoot = Join-Path $repo 'desktop/src-tauri'
+Push-Location $validatorRoot
+try {
+    & cargo build --quiet -p engine-core --example contract_validate
+    if ($LASTEXITCODE -ne 0) { throw 'Failed to build the Rust contract validator example.' }
+} finally { Pop-Location }
+$contractValidator = Join-Path $validatorRoot 'target/debug/examples/contract_validate.exe'
+if (-not (Test-Path -LiteralPath $contractValidator -PathType Leaf)) { throw "Contract validator not found at $contractValidator" }
 $storage = Join-Path $repo 'skills/windows-storage-ops/scripts'
 $executor = Join-Path $storage 'invoke-storage-plan.ps1'
 $undo = Join-Path $storage 'undo-storage-run.ps1'
@@ -50,9 +60,9 @@ function Read-Golden([string]$Path, [string]$Schema, [switch]$Reject) {
     $bytes = [IO.File]::ReadAllBytes($Path)
     Assert-Contract ($bytes.Length -gt 0 -and -not ($bytes.Length -ge 3 -and $bytes[0] -eq 239 -and $bytes[1] -eq 187 -and $bytes[2] -eq 191)) "Expected UTF-8 without BOM: $Path"
     $json = $utf8.GetString($bytes)
-    $schemaPath = Join-Path $schemaRoot "$Schema.schema.json"
-    $valid = Test-Json -Json $json -SchemaFile $schemaPath -ErrorAction SilentlyContinue
-    Assert-Contract ($valid -eq (-not $Reject)) "Unexpected schema validation ($valid) against $Schema for $Path. $json"
+    & $contractValidator $Schema $Path 2>$null
+    $valid = ($LASTEXITCODE -eq 0)
+    Assert-Contract ($valid -eq (-not $Reject)) "Unexpected contract validation ($valid) against $Schema for $Path. $json"
     return ConvertFrom-Json -InputObject $json -AsHashtable
 }
 

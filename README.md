@@ -70,7 +70,7 @@
 
 零外部 API Key，原生携带 `plugin.json`（Antigravity）、`.codex-plugin/plugin.json`（Codex）、`.claude-plugin/`（Claude Code）与 `skills/`（`skills.sh`）：
 
-### 1. 通用 CLI（`skills.sh` — Codex / Claude Code / Antigravity / Cursor）
+### 1. 通用 CLI（`skills.sh` — Codex / Claude Code / Antigravity / Cursor / OpenCode）
 
 ```bash
 # 一行全装 6 个 Skill

@@ -24,7 +24,7 @@ impl std::fmt::Display for EngineError {
             EngineError::Spawn(error) => write!(formatter, "could not start PowerShell: {error}"),
             EngineError::Io(error) => write!(formatter, "{error}"),
             EngineError::Serialize(error) => write!(formatter, "{error}"),
-            EngineError::MissingScript(path) => write!(formatter, "engine script is missing: {}", path.display()),
+            EngineError::MissingScript(path) => write!(formatter, "engine script is missing: {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()),
             EngineError::Contract(error) => write!(formatter, "{error}"),
         }
     }
@@ -89,7 +89,7 @@ pub fn audit_specialist(paths: &EnginePaths, specialist: Specialist, target: Opt
         Specialist::Env => ("windows-env-ops/scripts/env-audit.ps1", "-OutJson", vec!["-Quiet".into()]),
         Specialist::Network => ("windows-network-ops/scripts/net-audit.ps1", "-OutJson", vec!["-SnapshotOnly".into()]),
         Specialist::Apps => {
-            let path = target.filter(|path| path.is_absolute()).ok_or_else(|| EngineError::Contract(ContractError::Invalid("an absolute application path is required".into())))?;
+            let path = target.filter(|path| path.is_absolute() && !path.to_string_lossy().starts_with("\\\\")).ok_or_else(|| EngineError::Contract(ContractError::Invalid("an absolute local application path is required".into())))?;
             let flag = if path.is_dir() { "-SourceDir" } else { "-TargetExe" };
             ("windows-app-migrate/scripts/app-audit.ps1", "-JsonOut", vec![flag.into(), path.display().to_string()])
         }
@@ -116,7 +116,7 @@ fn specialist_desktop_script(specialist: Specialist) -> &'static str {
 }
 
 fn append_fixture_target_args(paths: &EnginePaths, specialist: Specialist, args: &mut Vec<String>) {
-    if matches!(specialist, Specialist::Perf) && paths.allow_fixture_targets {
+    if matches!(specialist, Specialist::Perf | Specialist::Env) && paths.allow_fixture_targets {
         args.push("-AllowFixtureTargets".into());
     }
 }
@@ -131,8 +131,12 @@ pub fn preview_specialist_plan(
             "specialist plan must be a JSON object".into(),
         )));
     }
+    let serialized = serde_json::to_vec(plan)?;
+    if serialized.len() > 1024 * 1024 {
+        return Err(invalid("specialist plan is too large"));
+    }
     let draft = result_path(paths, "specialist-plan")?;
-    fs::write(&draft, serde_json::to_vec(plan)?)?;
+    fs::write(&draft, &serialized)?;
     let script = resolve_script(paths, specialist_desktop_script(specialist))?;
     let output = result_path(paths, "specialist-preview")?;
     let mut args = vec![
@@ -156,6 +160,9 @@ pub fn execute_specialist_plan(
     confirm_permanent: bool,
     on_step: &mut dyn FnMut(StepNotice),
 ) -> Result<EngineOutcome, EngineError> {
+    if !valid_hex_id(preview_id, 32) || !valid_hex_id(plan_sha256, 64) {
+        return Err(invalid("invalid preview id or plan hash"));
+    }
     let script = resolve_script(paths, specialist_desktop_script(specialist))?;
     let output = result_path(paths, "specialist-run")?;
     let mut args = vec![
@@ -182,6 +189,7 @@ pub fn query_specialist_run(
     specialist: Specialist,
     run_id: &str,
 ) -> Result<EngineOutcome, EngineError> {
+    if !valid_hex_id(run_id, 32) { return Err(invalid("invalid run id")); }
     let script = resolve_script(paths, specialist_desktop_script(specialist))?;
     let output = result_path(paths, "specialist-query")?;
     let mut args = vec![
@@ -202,6 +210,7 @@ pub fn undo_specialist_run(
     specialist: Specialist,
     run_id: &str,
 ) -> Result<EngineOutcome, EngineError> {
+    if !valid_hex_id(run_id, 32) { return Err(invalid("invalid run id")); }
     let script = resolve_script(paths, specialist_desktop_script(specialist))?;
     let output = result_path(paths, "specialist-undo")?;
     let mut args = vec![
@@ -218,8 +227,12 @@ pub fn undo_specialist_run(
 }
 
 pub fn perf_plan_from_audit(paths: &EnginePaths, audit: &Value) -> Result<EngineOutcome, EngineError> {
+    let serialized = serde_json::to_vec(audit)?;
+    if serialized.len() > 1024 * 1024 {
+        return Err(invalid("audit document is too large"));
+    }
     let audit_path = result_path(paths, "perf-audit-input")?;
-    fs::write(&audit_path, serde_json::to_vec(audit)?)?;
+    fs::write(&audit_path, &serialized)?;
     let out_plan = result_path(paths, "perf-from-audit")?;
     let script = resolve_script(paths, "windows-perf-ops/scripts/plan-from-audit.ps1")?;
     let args = vec![
@@ -284,7 +297,7 @@ pub fn env_export_baseline(
         "out_dir": out_dir.display().to_string(),
         "files": files,
         "stdout": stdout,
-        "stderr": stderr,
+        "stderr": sanitize_engine_text(paths, &stderr),
     }))
 }
 
@@ -345,13 +358,64 @@ pub struct EngineOutcome {
 }
 
 pub fn unique_token() -> String {
+    // Non-sequential token: splitmix64 over time + pid + counter, so result
+    // filenames are not trivially predictable by a same-user process (audit S-R6).
     static COUNTER: AtomicU64 = AtomicU64::new(0);
+    fn splitmix(mut x: u64) -> u64 {
+        x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        x ^ (x >> 31)
+    }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos() as u64)
         .unwrap_or_default();
     let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("{nanos:016x}{sequence:016x}")
+    let seed = nanos ^ ((std::process::id() as u64) << 32) ^ sequence.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    format!("{nanos:016x}{:016x}", splitmix(seed))
+}
+
+pub fn valid_hex_id(value: &str, hex_len: usize) -> bool {
+    value.len() == hex_len && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn invalid(message: &str) -> EngineError {
+    EngineError::Contract(ContractError::Invalid(message.into()))
+}
+
+/// Strip absolute install/home roots from engine text before it reaches the UI,
+/// and cap length, so screenshots/logs do not leak the local layout (audit D-F4).
+pub fn sanitize_engine_text(paths: &EnginePaths, text: &str) -> String {
+    let mut out = text.to_string();
+    for root in [&paths.scripts_root, &paths.work_dir] {
+        out = out.replace(&root.display().to_string(), "<root>");
+    }
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        if !home.is_empty() {
+            out = out.replace(&home, "<home>");
+        }
+    }
+    out.truncate(4096);
+    out
+}
+
+const ENGINE_TIMEOUT_SECS: u64 = 600;
+const MAX_DOCUMENT_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_STDERR_BYTES: u64 = 64 * 1024;
+
+fn wait_with_timeout(child: &mut std::process::Child) -> Result<std::process::ExitStatus, EngineError> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(ENGINE_TIMEOUT_SECS);
+    loop {
+        if let Some(status) = child.try_wait().map_err(EngineError::Io)? {
+            return Ok(status);
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            return Err(invalid("engine timed out"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 fn resolve_script(paths: &EnginePaths, relative: &str) -> Result<PathBuf, EngineError> {
@@ -383,9 +447,12 @@ fn read_document(path: &Path) -> Result<Option<Value>, String> {
     if !path.is_file() {
         return Ok(None);
     }
+    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_DOCUMENT_BYTES {
+        return Err("engine output document is too large".into());
+    }
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return Err(format!("{} is not UTF-8 without BOM", path.display()));
+        return Err("engine output is not UTF-8 without BOM".into());
     }
     serde_json::from_slice(&bytes)
         .map(Some)
@@ -425,28 +492,36 @@ fn run_engine(
     let stderr = child.stderr.take().expect("stderr is piped");
     let stderr_reader = std::thread::spawn(move || {
         let mut buffer = String::new();
-        let mut reader = BufReader::new(stderr);
+        let mut reader = BufReader::new(stderr.take(MAX_STDERR_BYTES));
         let _ = reader.read_to_string(&mut buffer);
         buffer
     });
     let stdout = child.stdout.take().expect("stdout is piped");
-    let read_stdout = (|| -> std::io::Result<()> {
+    let stdout_reader = std::thread::spawn(move || -> std::io::Result<Vec<StepNotice>> {
+        let mut notices = Vec::new();
         let mut stdout = BufReader::new(stdout);
         let mut line = Vec::new();
         while stdout.read_until(b'\n', &mut line)? != 0 {
-            if let Ok(line) = std::str::from_utf8(&line) {
-                if let Some(notice) = parse_step_notice(line.trim_end_matches(['\r', '\n'])) {
-                    on_step(notice);
+            if line.len() > 1024 * 1024 {
+                line.clear();
+                continue;
+            }
+            if let Ok(line_str) = std::str::from_utf8(&line) {
+                if let Some(notice) = parse_step_notice(line_str.trim_end_matches(['\r', '\n'])) {
+                    notices.push(notice);
                 }
             }
             line.clear();
         }
-        Ok(())
-    })();
-    let status = child.wait();
+        Ok(notices)
+    });
+    let status = wait_with_timeout(&mut child);
     let stderr_text = stderr_reader.join().unwrap_or_default();
+    let notices = stdout_reader.join().unwrap_or(Ok(Vec::new()))?;
     let status = status?;
-    read_stdout?;
+    for notice in notices {
+        on_step(notice);
+    }
     let exit_code = status.code().unwrap_or(-1);
     let document = match read_document(out_json) {
         Ok(document) => document,
@@ -468,7 +543,7 @@ fn run_engine(
         Some(if trimmed.is_empty() {
             format!("engine exited with {exit_code}")
         } else {
-            trimmed.to_string()
+            sanitize_engine_text(paths, trimmed)
         })
     } else {
         None
@@ -622,6 +697,9 @@ pub fn execute_plan(
     confirm_permanent: bool,
     on_step: &mut dyn FnMut(StepNotice),
 ) -> Result<EngineOutcome, EngineError> {
+    if !valid_hex_id(preview_id, 32) || !valid_hex_id(plan_sha256, 64) {
+        return Err(invalid("invalid preview id or plan hash"));
+    }
     if is_admin_preview(paths, preview_id) {
         return admin_storage_entry(paths, "Execute", preview_id, Some(plan_sha256), on_step);
     }
@@ -669,6 +747,11 @@ pub fn quarantine_action(
     action: &str,
     confirmed: bool,
 ) -> Result<EngineOutcome, EngineError> {
+    if !valid_hex_id(run_id, 32) || item_id.is_empty() || item_id.len() > 128
+        || !item_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        || !matches!(action, "Restore" | "Purge") {
+        return Err(invalid("invalid quarantine arguments"));
+    }
     let script = resolve_script(paths, "windows-storage-ops/scripts/invoke-storage-quarantine.ps1")?;
     let out_json = result_path(paths, "quarantine")?;
     let mut args = vec![
@@ -681,6 +764,7 @@ pub fn quarantine_action(
 }
 
 fn run_undo_entry(paths: &EnginePaths, run_id: &str, read_only: bool) -> Result<EngineOutcome, EngineError> {
+    if !valid_hex_id(run_id, 32) { return Err(invalid("invalid run id")); }
     let script = resolve_script(paths, "windows-storage-ops/scripts/undo-storage-run.ps1")?;
     let out_json = result_path(paths, if read_only { "query" } else { "undo" })?;
     let mut arguments = vec![

@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button, GlassSurface, Input, Spinner } from "../ui/primitives";
 import { engine } from "../engine/client";
-import type { NetworkAudit } from "../contracts/types";
+import { parseNetworkAudit } from "../contracts/parse";
 import type { SpecialistDraft } from "../execution-drawer/ExecutionDrawer";
 import { formatFriendlyTime } from "../copy/triage";
 import { useI18n } from "../i18n/useI18n";
@@ -46,7 +46,6 @@ function parseWifiScan(raw: string | null): ParsedBssRow[] {
 
 export function NetworkMatrix({ onPreviewPlan }: NetworkMatrixProps) {
   const { t, language } = useI18n();
-  const zh = language === "zh-CN";
   const { network: cached, revisions, setNetworkAudit } = useAuditCache();
   const audit = cached?.data ?? null;
   const stale = Boolean(cached && cached.revision < (revisions.network ?? 0));
@@ -59,10 +58,13 @@ export function NetworkMatrix({ onPreviewPlan }: NetworkMatrixProps) {
     setProblem(null);
     try {
       const outcome = await engine.auditSpecialist("network");
+      if (outcome.contract_error) throw new Error(outcome.contract_error);
       if (outcome.exit_code !== 0 || !outcome.document) {
         throw new Error(outcome.message ?? `exit ${outcome.exit_code}`);
       }
-      setNetworkAudit(outcome.document as NetworkAudit);
+      const parsed = parseNetworkAudit(outcome.document);
+      if (!parsed.ok) throw new Error(parsed.message);
+      setNetworkAudit(parsed.value);
     } catch (cause) {
       setProblem(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -98,7 +100,7 @@ export function NetworkMatrix({ onPreviewPlan }: NetworkMatrixProps) {
           {stale && (
             <span className="wdo-badge-yellow inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px]">
               <RefreshCw size={11} />
-              {zh ? "已执行变更，建议刷新" : "Changed — refresh"}
+              {t("common.staleRefresh")}
             </span>
           )}
           <Button size="sm" variant="filled" onClick={() => void runAudit()} disabled={busy}>
@@ -116,12 +118,12 @@ export function NetworkMatrix({ onPreviewPlan }: NetworkMatrixProps) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold">{t("net.planesTitle")}</h2>
               <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${activePlaneCount > 1 ? "wdo-badge-yellow" : "wdo-badge-green"}`}>
-                Active planes: {activePlaneCount}/4 {activePlaneCount > 1 ? "(Overlap / Conflict)" : ""}
+                {t("net.activePlanes", { count: activePlaneCount })} {activePlaneCount > 1 ? t("net.overlapConflict") : ""}
               </span>
             </div>
             <div className="grid gap-3 md:grid-cols-2 text-xs">
               <div className="rounded bg-current/5 p-3">
-                <div className="font-semibold">Plane 1 · TUN Adapters</div>
+                <div className="font-semibold">{t("net.plane1")}</div>
                 {(audit.tun_adapters ?? []).length === 0 ? (
                   <p className="mt-1 text-[var(--lg-muted)]">{t("common.none")}</p>
                 ) : (
@@ -135,23 +137,23 @@ export function NetworkMatrix({ onPreviewPlan }: NetworkMatrixProps) {
                 )}
               </div>
               <div className="rounded bg-current/5 p-3">
-                <div className="font-semibold">Plane 2 · WinINET</div>
+                <div className="font-semibold">{t("net.plane2")}</div>
                 <p className="mt-1 font-mono">
                   Enabled={String(audit.wininet.enabled)} · ProxyConfigured={String(audit.wininet.proxy_configured)} · PAC={String(audit.wininet.pac_configured)}
                 </p>
               </div>
               <div className="rounded bg-current/5 p-3">
-                <div className="font-semibold">Plane 3 · WinHTTP</div>
+                <div className="font-semibold">{t("net.plane3")}</div>
                 <p className="mt-1 break-all font-mono">{audit.winhttp}</p>
               </div>
               <div className="flex flex-col justify-between gap-2 rounded bg-current/5 p-3">
                 <div>
-                  <div className="font-semibold">Plane 4 · Env Proxy Vars</div>
+                  <div className="font-semibold">{t("net.plane4")}</div>
                   <p className="mt-1 font-mono">
-                    User: {audit.proxy_variables.User.length > 0 ? audit.proxy_variables.User.join(", ") : t("common.none")}
+                    {t("drawer.scopeUser")}: {audit.proxy_variables.User.length > 0 ? audit.proxy_variables.User.join(", ") : t("common.none")}
                   </p>
                   <p className="font-mono">
-                    Machine: {audit.proxy_variables.Machine.length > 0 ? audit.proxy_variables.Machine.join(", ") : t("common.none")}
+                    {t("drawer.scopeAdmin")} / Machine: {audit.proxy_variables.Machine.length > 0 ? audit.proxy_variables.Machine.join(", ") : t("common.none")}
                   </p>
                 </div>
                 {audit.proxy_variables.User.length > 0 && (
@@ -165,7 +167,7 @@ export function NetworkMatrix({ onPreviewPlan }: NetworkMatrixProps) {
                         })
                       }
                     >
-                      Clear User *_proxy
+                      {t("net.clearUserProxy")}
                     </Button>
                   </div>
                 )}
@@ -238,9 +240,9 @@ export function NetworkMatrix({ onPreviewPlan }: NetworkMatrixProps) {
                     <tr className="border-b border-current/10 text-[var(--lg-muted)]">
                       <th className="py-1 pr-2">SSID</th>
                       <th className="py-1 pr-2">BSSID</th>
-                      <th className="py-1 pr-2">Band</th>
-                      <th className="py-1 pr-2">Ch</th>
-                      <th className="py-1 pr-2">Width</th>
+                      <th className="py-1 pr-2">{t("net.band")}</th>
+                      <th className="py-1 pr-2">{t("net.channel")}</th>
+                      <th className="py-1 pr-2">{t("net.width")}</th>
                       <th className="py-1 pr-2">RSSI</th>
                       <th className="py-1 pr-2">PHY</th>
                       <th className="py-1">802.11k/v/r</th>

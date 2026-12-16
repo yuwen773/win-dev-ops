@@ -8,6 +8,11 @@
   const I18N = {
     "zh-CN": {
       "brand.sub": "确定性运维工作台",
+      "meta.title": "Win Dev Ops — Windows 开发者工作站确定性运维工作台",
+      "meta.description": "Win Dev Ops 将 Tauri v2 液态玻璃桌面工作台与多端 Agent Plugin 融为一体，覆盖磁盘空间、Wi-Fi/TUN 网络、散装软件装箱、内存与功耗、PATH 与编码五大维度，支持只读总检、Dry-Run、单次 UAC 与 LIFO 回滚。",
+      "aria.mainNav": "主导航",
+      "aria.switchLang": "切换语言",
+      "aria.toggleTheme": "切换主题",
       "nav.cockpit": "桌面预览",
       "nav.safety": "安全闭环",
       "nav.specialists": "五大专科",
@@ -77,6 +82,11 @@
     },
     "en-US": {
       "brand.sub": "Deterministic Ops Cockpit",
+      "meta.title": "Win Dev Ops — Deterministic operations workbench for Windows developers",
+      "meta.description": "Win Dev Ops combines a Tauri v2 liquid-glass desktop workbench with multi-runtime Agent Plugins across storage, Wi-Fi/TUN networking, app boxing, memory/power, and PATH/encoding: read-only triage, dry-run, single UAC, and LIFO rollback.",
+      "aria.mainNav": "Main navigation",
+      "aria.switchLang": "Switch language",
+      "aria.toggleTheme": "Toggle theme",
       "nav.cockpit": "Preview",
       "nav.safety": "Safety",
       "nav.specialists": "Specialists",
@@ -413,6 +423,13 @@ codex plugin add win-dev-ops@win-dev-ops`,
 
   function applyStaticI18n() {
     document.documentElement.lang = state.lang;
+    document.title = I18N[state.lang]["meta.title"];
+    document.querySelector('meta[name="description"]')?.setAttribute("content", I18N[state.lang]["meta.description"]);
+    document.querySelector('meta[property="og:title"]')?.setAttribute("content", I18N[state.lang]["meta.title"]);
+    document.querySelector('meta[property="og:description"]')?.setAttribute("content", I18N[state.lang]["meta.description"]);
+    document.querySelector(".nav-bar")?.setAttribute("aria-label", I18N[state.lang]["aria.mainNav"]);
+    document.getElementById("lang-toggle")?.setAttribute("aria-label", I18N[state.lang]["aria.switchLang"]);
+    document.getElementById("theme-toggle")?.setAttribute("aria-label", I18N[state.lang]["aria.toggleTheme"]);
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       const key = el.getAttribute("data-i18n");
       if (key && I18N[state.lang][key]) {
@@ -1243,7 +1260,13 @@ codex plugin add win-dev-ops@win-dev-ops`,
       const savedTheme = localStorage.getItem("wdo-site-theme-v2");
       if (savedTheme === "light" || savedTheme === "dark") state.theme = savedTheme;
       const savedLang = localStorage.getItem("wdo-site-lang");
-      if (savedLang === "zh-CN" || savedLang === "en-US") state.lang = savedLang;
+      if (savedLang === "zh-CN" || savedLang === "en-US") {
+        state.lang = savedLang;
+      } else {
+        const preferred = (navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language])
+          .map((tag) => String(tag).toLowerCase());
+        state.lang = preferred.some((tag) => tag.startsWith("zh-hans") || tag === "zh-cn" || tag === "zh-sg" || tag === "zh") ? "zh-CN" : "en-US";
+      }
     } catch (_) {}
 
     document.documentElement.setAttribute("data-theme", state.theme);

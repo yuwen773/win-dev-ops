@@ -136,11 +136,18 @@ Write-Utf8NoBom -Path $guidePath -Text ($guideLines -join "`r`n")
 
 # 6. Post-Export Fail-Closed Secret Self-Check
 $exportedFiles = @($auditJsonPath, $topologyPath, $toolchainsPath, $guidePath)
+if (Test-Path -LiteralPath $wingetJsonPath) { $exportedFiles += $wingetJsonPath }
 foreach ($ef in $exportedFiles) {
     $txt = [System.IO.File]::ReadAllText($ef, [System.Text.Encoding]::UTF8)
-    if ($txt -match $script:SecretValueRegex) {
-        Remove-Item -LiteralPath $ef -Force -ErrorAction SilentlyContinue
-        throw "FAIL-CLOSED SECRET GUARD: Potential secret pattern detected in '$ef' (matched token prefix). File deleted!"
+    # Portable user-path scrub across every exported artifact (audit/toolchains include absolute paths).
+    $scrubbed = $txt
+    if ($env:USERPROFILE) { $scrubbed = $scrubbed -replace [regex]::Escape($env:USERPROFILE), '%USERPROFILE%' }
+    $scrubbed = $scrubbed -replace '(?i)[A-Z]:\\Users\\[^\\"''\s]+', '%USERPROFILE%'
+    if ($scrubbed -ne $txt) { [System.IO.File]::WriteAllText($ef, $scrubbed, [Text.UTF8Encoding]::new($false)) }
+    if ($scrubbed -match $script:SecretValueRegex) {
+        # Quarantine the whole bundle rather than leaving sibling files behind.
+        Get-ChildItem -LiteralPath $OutDir -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+        throw "FAIL-CLOSED SECRET GUARD: Potential secret pattern detected in '$ef' (matched token prefix). Export bundle removed!"
     }
 }
 

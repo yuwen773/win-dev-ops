@@ -34,6 +34,7 @@ export function formatFriendlyTime(iso: string, language: Language): string {
   const date = new Date(iso);
   if (!Number.isFinite(date.valueOf())) return iso;
   return new Intl.DateTimeFormat(language, {
+    year: "numeric",
     month: "short",
     day: "numeric",
     hour: "2-digit",
@@ -59,7 +60,9 @@ export function summarizePillar(
     if (details.pagefileGb !== null) {
       chips.push(zh ? `页面文件 ${details.pagefileGb} GB` : `Pagefile ${details.pagefileGb} GB`);
     }
-    let headline = pillar.reason ?? pillar.summary;
+    let headline = pillar.status === "GREEN" || details.pagefileBloated
+      ? (pillar.reason ?? pillar.summary)
+      : (zh ? "存储检查发现需关注的信号，建议进入存储工作台查看详情" : "Storage check found signals worth review; open the Storage studio");
     if (details.pagefileBloated && details.pagefileGb !== null) {
       headline = zh
         ? `系统页面文件膨胀至 ${details.pagefileGb} GB，建议进入工作台限幅`
@@ -94,7 +97,7 @@ export function summarizePillar(
     const chips = [
       scattered === 0
         ? (zh ? "根目录散装 0 项" : "0 scattered roots")
-        : (zh ? `疑似散装目录 ${scattered} 处` : `${scattered} scattered root(s)`),
+        : (zh ? `疑似散装目录 ${scattered} 处` : scattered === 1 ? "1 scattered root" : `${scattered} scattered roots`),
     ];
     const headline =
       pillar.status === "GREEN"
@@ -114,7 +117,9 @@ export function summarizePillar(
     if (details.memory.nonpagedGb !== null) {
       chips.push(zh ? `非分页池 ${details.memory.nonpagedGb} GB` : `NonPaged ${details.memory.nonpagedGb} GB`);
     }
-    let headline = pillar.reason ?? pillar.summary;
+    let headline = pillar.status === "GREEN"
+      ? (pillar.reason ?? pillar.summary)
+      : (zh ? "性能检查发现需关注的信号，建议进入性能工作台查看详情" : "Performance check found signals worth review; open the Performance studio");
     if (pillar.status === "GREEN") {
       headline = zh ? "内存压力、内核池与电源方案均在健康范围" : "Memory, kernel pool, and power overlay are healthy";
     } else if (details.memory.usedPct !== null && details.memory.usedPct >= 85) {
@@ -145,9 +150,12 @@ export function summarizePillar(
         ? (zh ? "PATH 拓扑、工具链与 UTF-8 编码配置健康" : "PATH topology, toolchains, and UTF-8 switches look healthy")
         : (zh
             ? `发现 ${p0 + p1} 项重要环境问题${mShadow > 0 ? "（含 Machine 覆盖 User PATH）" : ""}，建议排查`
-            : `Found ${p0 + p1} important env issue(s)${mShadow > 0 ? " (including PATH shadowing)" : ""}`);
+            : `Found ${p0 + p1} important env ${p0 + p1 === 1 ? "issue" : "issues"}${mShadow > 0 ? " (including PATH shadowing)" : ""}`);
     return { view, displayName: zh ? "开发环境" : "Environment", headline, chips };
   }
 
-  return { view, displayName: pillar.pillar, headline: pillar.reason ?? pillar.summary, chips: [] };
+  const fallbackHeadline = pillar.status === "GREEN"
+    ? (zh ? "该维度整体健康" : "This pillar looks healthy")
+    : (zh ? "该维度需关注，建议进入对应工作台查看详情" : "This pillar needs attention; open its studio for details");
+  return { view, displayName: pillar.pillar, headline: fallbackHeadline, chips: [] };
 }

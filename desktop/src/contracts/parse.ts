@@ -1,4 +1,8 @@
 import type {
+  AppAudit,
+  EnvAudit,
+  NetworkAudit,
+  PerfAudit,
   PlanDraft,
   PreviewAction,
   StorageAudit,
@@ -47,6 +51,18 @@ function matches(value: unknown, kind: FieldKind): boolean {
     case "nullable-string":
       return value === null || typeof value === "string";
   }
+}
+
+const RUN_STATUSES = ["RUNNING", "SUCCEEDED", "FAILED", "PARTIAL", "CANCELLED", "REJECTED", "INTERRUPTED"];
+const PHASE_STATUSES = ["NOT_RUN", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "INTERRUPTED"];
+const STEP_STATUSES = ["NOT_RUN", "PREPARED", "APPLIED", "FAILED", "IRREVERSIBLE_STARTED", "IRREVERSIBLE", "UNDO_PREPARED", "UNDONE", "UNDO_CONFLICT"];
+const OBSERVATIONS = ["ACTIVE", "NEEDS_VERIFICATION"];
+const UNDO_STATUSES = ["RUNNING", "SUCCEEDED", "NEEDS_ATTENTION"];
+const ROLLBACK_AVAILABILITY = ["full", "partial", "none", "unknown"];
+
+function enumProblem(record: Record<string, unknown>, key: string, allowed: string[], label: string): string | null {
+  const value = record[key];
+  return typeof value === "string" && allowed.includes(value) ? null : `${label}.${key} is not a recognised value`;
 }
 
 function checkFields(
@@ -243,6 +259,10 @@ function checkPreviewActions(actions: unknown): string | null {
   const problem = checkItems(actions, actionSpec, "preview.actions");
   if (problem) return problem;
   for (const [index, action] of (actions as PreviewAction[]).entries()) {
+    const scopeProblem = enumProblem(action as unknown as Record<string, unknown>, "scope", ["user", "admin"], `preview.actions[${index}]`);
+    if (scopeProblem) return scopeProblem;
+  }
+  for (const [index, action] of (actions as PreviewAction[]).entries()) {
     const preconditions = checkItems(
       action.preconditions,
       preconditionSpec,
@@ -310,6 +330,14 @@ export function parseRun(raw: unknown): ParseResult<StorageRun> {
       { availability: "string" },
       "run manifest.rollback",
     ) ??
+    enumProblem(record, "status", RUN_STATUSES, "run manifest") ??
+    (Object.hasOwn(record, "observation")
+      ? enumProblem(record, "observation", OBSERVATIONS, "run manifest")
+      : null) ??
+    (Object.hasOwn(record, "undo_status")
+      ? enumProblem(record, "undo_status", UNDO_STATUSES, "run manifest")
+      : null) ??
+    enumProblem(record.rollback as Record<string, unknown>, "availability", ROLLBACK_AVAILABILITY, "run manifest.rollback") ??
     checkItems(record.quarantine_items, quarantineSpec, "run manifest.quarantine_items") ??
     checkFields(
       record.summary as Record<string, unknown>,
@@ -317,7 +345,66 @@ export function parseRun(raw: unknown): ParseResult<StorageRun> {
       "run manifest.summary",
     );
   if (problem) return invalid(problem);
+  for (const [index, phase] of (record.phases as Record<string, unknown>[]).entries()) {
+    const phaseProblem =
+      enumProblem(phase, "scope", ["user", "admin"], `run manifest.phases[${index}]`) ??
+      enumProblem(phase, "status", PHASE_STATUSES, `run manifest.phases[${index}]`);
+    if (phaseProblem) return invalid(phaseProblem);
+  }
+  for (const [index, step] of (record.steps as Record<string, unknown>[]).entries()) {
+    const stepProblem =
+      enumProblem(step, "scope", ["user", "admin"], `run manifest.steps[${index}]`) ??
+      enumProblem(step, "status", STEP_STATUSES, `run manifest.steps[${index}]`);
+    if (stepProblem) return invalid(stepProblem);
+  }
   return { ok: true, value: record as unknown as StorageRun };
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return isRecord(value) ? value : null;
+}
+
+function allNum(record: Record<string, unknown>, keys: string[]): boolean {
+  return keys.every((key) => matches(record[key], "number"));
+}
+
+/** Specialist parsers: validate exactly the fields the studios dereference unguarded. */
+export function parsePerfAudit(raw: unknown): ParseResult<PerfAudit> {
+  const record = recordOf(raw);
+  if (!record || !isRecord(record.metrics)) return invalid("perf audit.metrics is missing");
+  const metrics = record.metrics;
+  const numeric = ["ram_in_use_gb", "ram_total_gb", "ram_in_use_pct", "ram_available_gb", "commit_total_gb", "commit_limit_gb", "commit_peak_gb", "kernel_nonpaged_gb", "kernel_paged_gb", "handle_count", "process_count", "s0ix_exits_7d", "cpu_throttle_events_7d"];
+  if (!allNum(metrics, numeric) || typeof metrics.ac_overlay_label !== "string") return invalid("perf audit.metrics is incomplete");
+  if (!Array.isArray(metrics.wake_armed_devices)) return invalid("perf audit wake devices missing");
+  return { ok: true, value: record as unknown as PerfAudit };
+}
+
+export function parseEnvAudit(raw: unknown): ParseResult<EnvAudit> {
+  const record = recordOf(raw);
+  if (!record || !isRecord(record.switches) || !isRecord(record.git) || !isRecord(record.path_topology)) return invalid("env audit is incomplete");
+  const topology = record.path_topology;
+  for (const planeKey of ["machine", "user"] as const) {
+    const plane = topology[planeKey];
+    if (!isRecord(plane) || !Array.isArray(plane.entries)) return invalid(`env audit path_topology.${planeKey} is incomplete`);
+  }
+  return { ok: true, value: record as unknown as EnvAudit };
+}
+
+export function parseNetworkAudit(raw: unknown): ParseResult<NetworkAudit> {
+  const record = recordOf(raw);
+  if (!record || !isRecord(record.wininet) || typeof record.winhttp !== "string") return invalid("network audit is incomplete");
+  const proxyVars = record.proxy_variables;
+  if (!isRecord(proxyVars) || !Array.isArray(proxyVars.User) || !Array.isArray(proxyVars.Machine)) return invalid("network audit proxy variables missing");
+  if (!Array.isArray(record.tun_adapters) || !Array.isArray(record.profiles)) return invalid("network audit adapters/profiles missing");
+  return { ok: true, value: record as unknown as NetworkAudit };
+}
+
+export function parseAppAudit(raw: unknown): ParseResult<AppAudit> {
+  const record = recordOf(raw);
+  if (!record || typeof record.SourceDir !== "string" || typeof record.Tier !== "string") return invalid("app audit is incomplete");
+  const arrays = ["AttributedFiles", "AttributedDirs", "ProtectedNeighbors", "RunningProcesses", "HandleLockers", "UninstallEntries", "HkcuClasses", "Shortcuts", "SparseAppx", "FirewallRules", "Services", "ScheduledTasks"];
+  if (!arrays.every((key) => Array.isArray(record[key]))) return invalid("app audit lists missing");
+  return { ok: true, value: record as unknown as AppAudit };
 }
 
 const draftActionSpec: Record<string, FieldKind> = { type: "string", path: "string" };

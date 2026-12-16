@@ -3,7 +3,7 @@ import { RefreshCw } from "lucide-react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { Button, Checkbox, GlassSurface, Input, Spinner } from "../ui/primitives";
 import { engine } from "../engine/client";
-import type { AppAudit } from "../contracts/types";
+import { parseAppAudit } from "../contracts/parse";
 import type { SpecialistDraft } from "../execution-drawer/ExecutionDrawer";
 import { formatFriendlyTime } from "../copy/triage";
 import { useI18n } from "../i18n/useI18n";
@@ -15,7 +15,6 @@ interface AppBoxerProps {
 
 export function AppBoxer({ onPreviewPlan }: AppBoxerProps) {
   const { t, language } = useI18n();
-  const zh = language === "zh-CN";
   const { apps: cached, revisions, setAppsAudit } = useAuditCache();
   const audit = cached?.data ?? null;
   const stale = Boolean(cached && cached.revision < (revisions.apps ?? 0));
@@ -48,11 +47,14 @@ export function AppBoxer({ onPreviewPlan }: AppBoxerProps) {
     setProblem(null);
     try {
       const outcome = await engine.auditSpecialist("apps", chosen);
+      if (outcome.contract_error) throw new Error(outcome.contract_error);
       if (outcome.exit_code !== 0 || !outcome.document) {
         throw new Error(outcome.message ?? `exit ${outcome.exit_code}`);
       }
+      const parsedDoc = parseAppAudit(outcome.document);
+      if (!parsedDoc.ok) throw new Error(parsedDoc.message);
       if (request !== auditRequest.current) return;
-      const doc = outcome.document as AppAudit;
+      const doc = parsedDoc.value;
       setAppsAudit(doc, chosen);
       setAppName(doc.Keyword || "BoxedApp");
       setDestDir(`${doc.SourceDir}\\${doc.Keyword || "BoxedApp"}`);
@@ -126,7 +128,7 @@ export function AppBoxer({ onPreviewPlan }: AppBoxerProps) {
           {stale && (
             <span className="wdo-badge-yellow inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px]">
               <RefreshCw size={11} />
-              {zh ? "已执行变更，建议刷新" : "Changed — refresh"}
+              {t("common.staleRefresh")}
             </span>
           )}
         </div>
@@ -163,19 +165,19 @@ export function AppBoxer({ onPreviewPlan }: AppBoxerProps) {
                 {audit.Tier}
               </strong>
               <span className="text-xs text-[var(--lg-muted)]">
-                FlatInstall={String(audit.IsFlatInstall)} · Source={audit.SourceDir}
+                {t("apps.flatInstall")}={String(audit.IsFlatInstall)} · {t("apps.sourceLabel")}={audit.SourceDir}
               </span>
             </div>
             <p className="text-xs">{audit.TierReason}</p>
             <div className="grid grid-cols-2 gap-2 text-xs md:grid-cols-4">
-              <span>Uninstall: {audit.UninstallEntries.length}</span>
-              <span>HKCU Classes: {audit.HkcuClasses.length}</span>
-              <span>Shortcuts: {audit.Shortcuts.length}</span>
-              <span>Sparse Appx: {audit.SparseAppx.length}</span>
-              <span>Firewall: {audit.FirewallRules.length}</span>
-              <span>Services: {audit.Services.length}</span>
-              <span>Tasks: {audit.ScheduledTasks.length}</span>
-              <span>Locks: {audit.HandleLockers.length}</span>
+              <span>{t("apps.uninstallCount", { count: audit.UninstallEntries.length })}</span>
+              <span>{t("apps.hkcuClassesCount", { count: audit.HkcuClasses.length })}</span>
+              <span>{t("apps.shortcutsCount", { count: audit.Shortcuts.length })}</span>
+              <span>{t("apps.sparseAppxCount", { count: audit.SparseAppx.length })}</span>
+              <span>{t("apps.firewallCount", { count: audit.FirewallRules.length })}</span>
+              <span>{t("apps.servicesCount", { count: audit.Services.length })}</span>
+              <span>{t("apps.tasksCount", { count: audit.ScheduledTasks.length })}</span>
+              <span>{t("apps.locksCount", { count: audit.HandleLockers.length })}</span>
             </div>
           </GlassSurface>
 
@@ -184,7 +186,7 @@ export function AppBoxer({ onPreviewPlan }: AppBoxerProps) {
               <h2 className="text-sm font-semibold">{t("apps.signalsTitle")}</h2>
               <div className="max-h-56 overflow-y-auto text-xs">
                 <p className="mb-1.5 font-semibold">
-                  Attributed ({audit.AttributedFiles.length} files, {audit.AttributedDirs.length} dirs)
+                  {t("apps.attributedTitle", { files: audit.AttributedFiles.length, dirs: audit.AttributedDirs.length })}
                 </p>
                 {[...audit.AttributedFiles, ...audit.AttributedDirs].map((item) => (
                   <label key={`${item.Type}-${item.Name}`} className="flex items-center justify-between gap-2 py-1">
@@ -202,12 +204,12 @@ export function AppBoxer({ onPreviewPlan }: AppBoxerProps) {
                   </label>
                 ))}
                 <p className="mb-1.5 mt-3 font-semibold text-[var(--lg-muted)]">
-                  Protected Neighbors ({audit.ProtectedNeighbors.length})
+                  {t("apps.protectedNeighborsTitle", { count: audit.ProtectedNeighbors.length })}
                 </p>
                 {audit.ProtectedNeighbors.map((item) => (
                   <div key={`n-${item.Type}-${item.Name}`} className="flex items-center justify-between gap-2 py-1">
                     <span className="font-mono">{item.Name} ({item.Type})</span>
-                    <span className="text-[11px] text-[var(--lg-muted)]">Protected</span>
+                    <span className="text-[11px] text-[var(--lg-muted)]">{t("apps.protectedWord")}</span>
                   </div>
                 ))}
               </div>
@@ -216,7 +218,7 @@ export function AppBoxer({ onPreviewPlan }: AppBoxerProps) {
             <GlassSurface variant="regular" className="wdo-card flex flex-col gap-3 p-4">
               <h2 className="text-sm font-semibold">{t("apps.lockersTitle")}</h2>
               {audit.RunningProcesses.length === 0 && audit.HandleLockers.length === 0 ? (
-                <p className="wdo-badge-green inline-flex w-fit rounded-full px-2.5 py-0.5 text-xs">0 running target processes, 0 OS file-handle locks.</p>
+                <p className="wdo-badge-green inline-flex w-fit rounded-full px-2.5 py-0.5 text-xs">{t("apps.noLocks")}</p>
               ) : (
                 <ul className="flex flex-col gap-1 text-xs text-[var(--wdo-status-red)]">
                   {audit.RunningProcesses.map((p) => (

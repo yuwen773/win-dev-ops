@@ -258,8 +258,13 @@ function Clear-UserProxyEnvVars {
     foreach ($k in $keys) {
         $cur = [Environment]::GetEnvironmentVariable($k, 'User')
         if ($null -ne $cur) {
-            $literal = $cur.Replace("'", "''")
-            $undoLines += "[Environment]::SetEnvironmentVariable('$k', '$literal', 'User')"
+            if ($cur -match '://[^/@\s]+:[^/@\s]+@' -or $cur -match '(?i)(pass|pwd|secret|token|key)') {
+                $hex = ConvertTo-SecureString -String $cur -AsPlainText -Force | ConvertFrom-SecureString
+                $undoLines += "[Environment]::SetEnvironmentVariable('$k', ([System.Net.NetworkCredential]::new('', (ConvertTo-SecureString '$hex')).Password), 'User')"
+            } else {
+                $literal = $cur.Replace("'", "''")
+                $undoLines += "[Environment]::SetEnvironmentVariable('$k', '$literal', 'User')"
+            }
             if ($Execute) {
                 [Environment]::SetEnvironmentVariable($k, $null, 'User')
                 $actions += "[APPLIED] Removed User env $k"

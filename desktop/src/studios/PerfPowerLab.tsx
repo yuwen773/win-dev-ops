@@ -2,10 +2,11 @@ import { useCallback, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button, Checkbox, GlassSurface, Spinner } from "../ui/primitives";
 import { engine } from "../engine/client";
-import type { PerfAudit } from "../contracts/types";
+import { parsePerfAudit } from "../contracts/parse";
 import type { SpecialistDraft } from "../execution-drawer/ExecutionDrawer";
 import { formatFriendlyTime } from "../copy/triage";
 import { useI18n } from "../i18n/useI18n";
+import { formatNumber } from "../lib/format";
 import { useAuditCache } from "./AuditCacheContext";
 
 interface PerfPowerLabProps {
@@ -27,19 +28,22 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
   const stale = Boolean(cached && cached.revision < (revisions.perf ?? 0));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [noticeKey, setNoticeKey] = useState<"perf.noAutoPlan" | null>(null);
   const [selectedCandidates, setSelectedCandidates] = useState<Record<string, Record<string, unknown>>>({});
 
   const runAudit = useCallback(async () => {
     setBusy(true);
     setProblem(null);
-    setNotice(null);
+    setNoticeKey(null);
     try {
       const outcome = await engine.auditSpecialist("perf");
+      if (outcome.contract_error) throw new Error(outcome.contract_error);
       if (outcome.exit_code !== 0 || !outcome.document) {
         throw new Error(outcome.message ?? `exit ${outcome.exit_code}`);
       }
-      setPerfAudit(outcome.document as PerfAudit);
+      const parsed = parsePerfAudit(outcome.document);
+      if (!parsed.ok) throw new Error(parsed.message);
+      setPerfAudit(parsed.value);
       setSelectedCandidates({});
     } catch (cause) {
       setProblem(cause instanceof Error ? cause.message : String(cause));
@@ -51,11 +55,12 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
   const draftFromAudit = useCallback(async () => {
     if (!audit) return;
     setProblem(null);
-    setNotice(null);
+    setNoticeKey(null);
     try {
       const outcome = await engine.perfPlanFromAudit(audit);
+      if (outcome.contract_error) throw new Error(outcome.contract_error);
       if (outcome.exit_code === 3) {
-        setNotice(t("perf.noAutoPlan"));
+        setNoticeKey("perf.noAutoPlan");
         return;
       }
       if (outcome.exit_code !== 0 || !outcome.document) {
@@ -65,7 +70,7 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
     } catch (cause) {
       setProblem(cause instanceof Error ? cause.message : String(cause));
     }
-  }, [audit, onPreviewPlan, t]);
+  }, [audit, onPreviewPlan]);
 
   const manualCandidates = useMemo(() => {
     if (!audit) return [];
@@ -75,16 +80,16 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
         if (typeof cand.type !== "string") continue;
         const label =
           cand.type === "set_service_manual"
-            ? `Service: ${String(cand.service_name)} (${String(cand.display_name ?? "")})`
+            ? `${t("perf.serviceAction")}: ${String(cand.service_name)} (${String(cand.display_name ?? "")})`
             : cand.type === "disable_scheduled_task"
-              ? `Task: ${String(cand.task_path ?? "")}${String(cand.task_name ?? "")}`
-              : JSON.stringify(cand);
+              ? `${t("perf.taskAction")}: ${String(cand.task_path ?? "")}${String(cand.task_name ?? "")}`
+              : t("perf.candidateAction", { type: cand.type });
         const key = `${cand.type}:${label}`;
         items.push({ key, label, action: cand });
       }
     }
     return items;
-  }, [audit]);
+  }, [audit, t]);
 
   const selectedList = Object.values(selectedCandidates);
 
@@ -113,7 +118,7 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
           {stale && (
             <span className="wdo-badge-yellow inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px]">
               <RefreshCw size={11} />
-              {zh ? "已执行变更，建议刷新" : "Changed — refresh"}
+              {t("common.staleRefresh")}
             </span>
           )}
           {audit && (
@@ -129,7 +134,7 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
 
       {busy && <Spinner aria-label={t("common.running")} />}
       {problem && <p role="alert" className="text-sm text-[var(--wdo-status-red)]">{problem}</p>}
-      {notice && <p role="status" className="wdo-badge-yellow rounded-xl px-3 py-2 text-xs">{notice}</p>}
+      {noticeKey && <p role="status" className="wdo-badge-yellow rounded-xl px-3 py-2 text-xs">{t(noticeKey)}</p>}
 
       {audit && (
         <>
@@ -137,17 +142,17 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
             <GlassSurface variant="regular" className="wdo-card flex flex-col gap-2 p-4">
               <h2 className="text-sm font-semibold">{t("perf.memoryTitle")}</h2>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs tabular-nums">
-                <dt className="text-[var(--lg-muted)]">Physical RAM</dt>
+                <dt className="text-[var(--lg-muted)]">{t("perf.physicalRam")}</dt>
                 <dd>{audit.metrics.ram_in_use_gb} / {audit.metrics.ram_total_gb} GB ({audit.metrics.ram_in_use_pct}%)</dd>
-                <dt className="text-[var(--lg-muted)]">Available</dt>
+                <dt className="text-[var(--lg-muted)]">{t("perf.available")}</dt>
                 <dd>{audit.metrics.ram_available_gb} GB</dd>
-                <dt className="text-[var(--lg-muted)]">Commit / Limit (Peak)</dt>
+                <dt className="text-[var(--lg-muted)]">{t("perf.commitLimit")}</dt>
                 <dd>{audit.metrics.commit_total_gb} / {audit.metrics.commit_limit_gb} GB ({audit.metrics.commit_peak_gb} GB)</dd>
-                <dt className="text-[var(--lg-muted)]">Kernel Non-Paged / Paged</dt>
+                <dt className="text-[var(--lg-muted)]">{t("perf.kernelPool")}</dt>
                 <dd>{audit.metrics.kernel_nonpaged_gb} GB / {audit.metrics.kernel_paged_gb} GB</dd>
-                <dt className="text-[var(--lg-muted)]">Handles / Processes</dt>
-                <dd>{audit.metrics.handle_count.toLocaleString()} / {audit.metrics.process_count}</dd>
-                <dt className="text-[var(--lg-muted)]">S0ix Exits (7d) / Throttles</dt>
+                <dt className="text-[var(--lg-muted)]">{t("perf.handlesProcesses")}</dt>
+                <dd>{formatNumber(audit.metrics.handle_count, language)} / {formatNumber(audit.metrics.process_count, language)}</dd>
+                <dt className="text-[var(--lg-muted)]">{t("perf.s0ixThrottles")}</dt>
                 <dd>{audit.metrics.s0ix_exits_7d} / {audit.metrics.cpu_throttle_events_7d}</dd>
               </dl>
             </GlassSurface>
@@ -158,7 +163,7 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
                 <p className="text-xs text-[var(--lg-muted)]">{t("perf.powerHint")}</p>
               </div>
               <p className="text-xs">
-                AC Overlay: <strong>{audit.metrics.ac_overlay_label}</strong> ({audit.metrics.ac_overlay_guid})
+                {t("perf.acOverlay")}: <strong>{audit.metrics.ac_overlay_label}</strong> ({audit.metrics.ac_overlay_guid})
               </p>
               <div className="flex flex-wrap gap-2">
                 {OVERLAYS.map((ov) => (
@@ -189,10 +194,10 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
               <table className="w-full text-left text-xs tabular-nums">
                 <thead>
                   <tr className="border-b border-current/10 text-[var(--lg-muted)]">
-                    <th className="py-1.5 pr-3">Tag</th>
-                    <th className="py-1.5 pr-3">Non-Paged (MB)</th>
-                    <th className="py-1.5 pr-3">Paged (MB)</th>
-                    <th className="py-1.5">Net Allocs</th>
+                    <th className="py-1.5 pr-3">{t("perf.tag")}</th>
+                    <th className="py-1.5 pr-3">{t("perf.nonPagedMb")}</th>
+                    <th className="py-1.5 pr-3">{t("perf.pagedMb")}</th>
+                    <th className="py-1.5">{t("perf.netAllocs")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -201,7 +206,7 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
                       <td className="py-1.5 pr-3 font-mono font-medium">{tag.Tag}</td>
                       <td className="py-1.5 pr-3">{tag.NonPagedMB.toFixed(2)}</td>
                       <td className="py-1.5 pr-3">{tag.PagedMB.toFixed(2)}</td>
-                      <td className="py-1.5">{tag.NonPagedNetAllocs.toLocaleString()}</td>
+                      <td className="py-1.5">{formatNumber(tag.NonPagedNetAllocs, language)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -246,10 +251,10 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
                 <table className="w-full text-left text-xs tabular-nums">
                   <thead>
                     <tr className="border-b border-current/10 text-[var(--lg-muted)]">
-                      <th className="py-1 pr-2">Process</th>
-                      <th className="py-1 pr-2">Count</th>
-                      <th className="py-1 pr-2">Private GB</th>
-                      <th className="py-1">Handles</th>
+                      <th className="py-1 pr-2">{t("perf.process")}</th>
+                      <th className="py-1 pr-2">{t("perf.count")}</th>
+                      <th className="py-1 pr-2">{t("perf.privateGb")}</th>
+                      <th className="py-1">{t("perf.handles")}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -258,7 +263,7 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
                         <td className="py-1 pr-2 font-mono">{proc.Name}</td>
                         <td className="py-1 pr-2">{proc.Count}</td>
                         <td className="py-1 pr-2">{proc.PrivGB.toFixed(2)}</td>
-                        <td className="py-1">{proc.Handles.toLocaleString()}</td>
+                        <td className="py-1">{formatNumber(proc.Handles, language)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -288,7 +293,7 @@ export function PerfPowerLab({ onPreviewPlan }: PerfPowerLabProps) {
             <ul className="flex flex-col gap-1.5 text-xs">
               {(audit.structured_findings ?? []).map((f) => (
                 <li key={f.code} className="rounded bg-current/5 px-3 py-2">
-                  <strong>[{f.severity}] {f.title}</strong> ({f.remediation_class}) — {f.rationale}
+                  <strong>[{f.severity}] {f.code}</strong> ({f.remediation_class}){zh ? "" : ` ${f.title} — ${f.rationale}`}
                 </li>
               ))}
             </ul>

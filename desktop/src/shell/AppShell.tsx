@@ -1,7 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   Archive,
-  Bot,
   Cpu,
   HardDrive,
   History,
@@ -47,8 +46,7 @@ import { usePreferences } from "./PreferencesContext";
 import { useI18n } from "../i18n/useI18n";
 import type { Language } from "../i18n/dict";
 import type { Domain } from "../contracts/types";
-import { AuroraBackdrop } from "./AuroraBackdrop";
-import { AgentSlot, type AgentCommandBus, type AgentExtension } from "./AgentSlot";
+import { AuroraBackdrop } from "../ui/primitives/surfacePreferences";
 import { WindowControls } from "./WindowControls";
 import brandLogo from "../assets/brand-logo.png";
 
@@ -82,11 +80,7 @@ interface NavItem {
   icon: ReactNode;
 }
 
-export interface AppShellProps {
-  agentExtension?: AgentExtension | null;
-}
-
-export function AppShell({ agentExtension = null }: AppShellProps = {}) {
+export function AppShell() {
   const { t } = useI18n();
   const { language, setLanguage } = usePreferences();
   const [view, setView] = useState<View>("triage");
@@ -96,7 +90,6 @@ export function AppShell({ agentExtension = null }: AppShellProps = {}) {
   const [recordedRun, setRecordedRun] = useState<RecordedRunRef | null>(null);
   const [adminAction, setAdminAction] = useState<AdminStorageAction | null>(null);
   const [specialistPlan, setSpecialistPlan] = useState<SpecialistDraft | null>(null);
-  const [agentSlotOpen, setAgentSlotOpen] = useState(false);
   const [inbox, setInbox] = useState<InboxRequest[]>([]);
   const [inboxProblem, setInboxProblem] = useState<string | null>(null);
   const [revisions, setRevisions] = useState<Partial<Record<Domain, number>>>(() => {
@@ -257,10 +250,6 @@ export function AppShell({ agentExtension = null }: AppShellProps = {}) {
     return () => { active = false; stop?.(); };
   }, [openSpecialistPlan]);
 
-  const agentBus = useMemo<AgentCommandBus>(() => ({
-    requestPreview: openSpecialistPlan,
-  }), [openSpecialistPlan]);
-
   const changeDrawer = (open: boolean) => {
     setDrawerOpen(open);
     if (!open) {
@@ -365,15 +354,6 @@ export function AppShell({ agentExtension = null }: AppShellProps = {}) {
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1" data-tauri-drag-region="false">
-            <button
-              type="button"
-              onClick={() => setAgentSlotOpen((open) => !open)}
-              aria-label={t("agentSlot.toggle")}
-              title={t("agentSlot.title")}
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${agentSlotOpen ? "bg-sky-500/20 text-sky-400" : "hover:bg-current/10"}`}
-            >
-              <Bot size={15} />
-            </button>
             <WindowControls />
           </div>
         </header>
@@ -439,7 +419,6 @@ export function AppShell({ agentExtension = null }: AppShellProps = {}) {
               </Suspense>
             </AuditCacheProvider>
           </div>
-          <AgentSlot open={agentSlotOpen} onClose={() => setAgentSlotOpen(false)} bus={agentBus} extension={agentExtension} />
         </div>
       </SidebarInset>
 

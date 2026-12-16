@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     Safe Windows PowerShell 5.1 file, process, env, git-worktree, and console primitives (v2).

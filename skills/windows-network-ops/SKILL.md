@@ -16,6 +16,8 @@ description: >-
 
 # Windows Network Ops
 
+> 回复语言：始终使用用户提问所用的语言（中文提问用中文回复，English question -> English answer）。
+
 Evidence-first, strictly-serial Windows 10/11 network diagnostics, reversible tuning, and
 multi-environment profile switching. All scripts dynamically discover physical NICs via
 [net-common.ps1](./scripts/net-common.ps1) (zero hardcoded adapter names or OS locales).

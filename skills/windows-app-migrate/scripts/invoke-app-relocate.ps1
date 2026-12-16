@@ -179,9 +179,10 @@ try {
         $scope = if ($rk -match '^HKLM\\') { 'HKLM' } else { 'HKCU' }
         $outReg = Join-Path $regBackupDir ("reg_${rIdx}_${scope}.reg")
         & reg.exe export $rk $outReg /y 2>$null | Out-Null
-        if ($LASTEXITCODE -eq 0) {
-            $regBackupManifest += [PSCustomObject]@{ Key = $rk; Scope = $scope; File = $outReg }
+        if ($LASTEXITCODE -ne 0) {
+            throw "REG_BACKUP_FAILED: could not export $rk; refusing to modify the registry without a verified backup."
         }
+        $regBackupManifest += [PSCustomObject]@{ Key = $rk; Scope = $scope; File = $outReg }
     }
     Write-Utf8NoBom -Path (Join-Path $runRoot 'reg_backups.json') -Text (ConvertTo-Json -InputObject $regBackupManifest -Depth 3)
 
@@ -258,7 +259,7 @@ try {
         '}',
         '# 4. Restore HKCU registry exports',
         'foreach ($rb in (Read-JsonArraySafe -Path (Join-Path $runRoot "reg_backups.json"))) {',
-        '    if ($rb.Scope -eq "HKCU" -and (Test-Path -LiteralPath $rb.File)) { & reg.exe import $rb.File | Out-Null }',
+        '    if ($rb.Scope -eq "HKCU" -and (Test-Path -LiteralPath $rb.File)) { & reg.exe import $rb.File | Out-Null; if ($LASTEXITCODE -ne 0) { throw "UNDO_REG_IMPORT_FAILED: $($rb.Key)" } }',
         '}',
         '# 5. Rebind Win11 Sparse Appx back to oldExternalLocation (Remove-then-Add prevents 0x80073D0B)',
         'foreach ($ax in @($plan.sparseAppx)) {',
@@ -287,7 +288,7 @@ try {
             ('$runRoot = "' + $runRoot + '"'),
             '$plan = Get-Content -LiteralPath (Join-Path $runRoot "plan_snapshot.json") -Raw -Encoding UTF8 | ConvertFrom-Json',
             'foreach ($rb in (Read-JsonArraySafe -Path (Join-Path $runRoot "reg_backups.json"))) {',
-            '    if ($rb.Scope -eq "HKLM" -and (Test-Path -LiteralPath $rb.File)) { & reg.exe import $rb.File | Out-Null }',
+            '    if ($rb.Scope -eq "HKLM" -and (Test-Path -LiteralPath $rb.File)) { & reg.exe import $rb.File | Out-Null; if ($LASTEXITCODE -ne 0) { throw "ADMIN_UNDO_REG_IMPORT_FAILED: $($rb.Key)" } }',
             '}',
             'foreach ($lb in (Read-JsonArraySafe -Path (Join-Path $runRoot "lnk_backups.json"))) {',
             '    if ($lb.Scope -eq "ADMIN" -and (Test-Path -LiteralPath $lb.Backup)) { Copy-Item -LiteralPath $lb.Backup -Destination $lb.Original -Force }',

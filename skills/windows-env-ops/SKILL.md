@@ -17,6 +17,8 @@ description: >-
 
 # Windows Env Ops — Windows 开发环境与工具链运维大师
 
+> 回复语言：始终使用用户提问所用的语言（中文提问用中文回复，English question -> English answer）。
+
 An evidence-first, fail-closed Windows 10/11 developer environment, toolchain shadowing,
 encoding/switch, and drift operations skill. It combines **zero-admin `IO_REPARSE_TAG_APPEXECLINK`
 reparse inspection** (accurately separating Microsoft Store `AppInstallerPythonRedirector.exe`

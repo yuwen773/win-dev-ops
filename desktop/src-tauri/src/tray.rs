@@ -208,8 +208,10 @@ fn open_window(app: &AppHandle) -> tauri::Result<()> {
         window.show()?;
         return window.set_focus();
     }
-    let config = app.config().app.windows.iter().find(|window| window.label == "main")
-        .expect("main window configuration");
+    let Some(config) = app.config().app.windows.iter().find(|window| window.label == "main") else {
+        eprintln!("main window configuration is missing");
+        return Ok(());
+    };
     let window = WebviewWindowBuilder::from_config(app, config)?.build()?;
     restore_geometry(app, &window);
     window.set_focus()
@@ -219,7 +221,9 @@ fn restore_geometry(app: &AppHandle, window: &WebviewWindow) {
     let state = app.state::<AppState>();
     let Ok(prefs) = state.prefs.lock() else { return };
     let Some(geometry) = prefs.geometry.as_ref() else { return };
-    let _ = window.set_size(PhysicalSize::new(geometry.width, geometry.height));
+    let width = geometry.width.clamp(900, 7680).max(200);
+    let height = geometry.height.clamp(600, 4320).max(100);
+    let _ = window.set_size(PhysicalSize::new(width, height));
     if window.available_monitors().is_ok_and(|monitors| monitors.iter().any(|monitor| {
         let position = monitor.position();
         let size = monitor.size();
@@ -255,7 +259,7 @@ async fn watch_inbox(app: AppHandle) {
                 previous = ids;
             }
         }
-        tokio::time::sleep(Duration::from_secs(4)).await;
+        tokio::time::sleep(Duration::from_secs(30)).await;
     }
 }
 

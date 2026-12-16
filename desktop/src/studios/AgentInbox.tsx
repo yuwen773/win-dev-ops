@@ -16,6 +16,10 @@ export function AgentInbox({ requests, problem, refresh, open, openRun }: InboxP
   const [dismissing, setDismissing] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const dates = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
+  const formatTime = (value: string) => {
+    const parsed = new Date(value);
+    return Number.isFinite(parsed.getTime()) ? dates.format(parsed) : value;
+  };
 
   const dismiss = async (request: InboxRequest) => {
     setDismissing(request.request_id);
@@ -41,7 +45,7 @@ export function AgentInbox({ requests, problem, refresh, open, openRun }: InboxP
       {requests.map(request => (
         <GlassSurface key={request.request_id} variant="regular" className="wdo-card flex flex-col gap-2 p-4">
           <h2 className="break-words text-sm font-semibold">{request.title}</h2>
-          <p className="break-words text-xs text-[var(--lg-muted)]">{t("inbox.source", { name: request.submitted_by, time: dates.format(new Date(request.submitted_at)) })}</p>
+          <p className="break-words text-xs text-[var(--lg-muted)]">{t("inbox.source", { name: request.submitted_by, time: formatTime(request.submitted_at) })}</p>
           <p className="whitespace-pre-wrap break-words text-sm">{request.reason}</p>
           {request.approval_started ? (
             <div className="flex flex-wrap items-center gap-2">

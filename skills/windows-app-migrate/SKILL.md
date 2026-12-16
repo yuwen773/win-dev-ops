@@ -16,6 +16,8 @@ description: >-
 
 # Windows App Migrate — 应用无损迁徙大师
 
+> 回复语言：始终使用用户提问所用的语言（中文提问用中文回复，English question -> English answer）。
+
 An evidence-first, verification-gated Windows 10/11 skill for safely boxing
 **flat/root-installed applications** (apps accidentally installed directly into a shared
 folder like `D:\Apps\` alongside sibling software) and relocating eligible desktop apps

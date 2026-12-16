@@ -139,11 +139,11 @@ describe("ExecutionDrawer", () => {
 
     fireEvent.click(executeButton());
     await waitFor(() => expect(engine.executePlan).toHaveBeenCalledWith(PREVIEW_ID, PLAN_SHA, false));
-    expect(await screen.findByText(/Run status: PARTIAL/)).toBeTruthy();
+    expect(await screen.findByText(/Run status: Partial/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Undo this run" }));
     await waitFor(() => expect(engine.undoRun).toHaveBeenCalledWith(PREVIEW_ID));
-    expect(await screen.findByText(/Undo status: SUCCEEDED/)).toBeTruthy();
+    expect(await screen.findByText(/Undo status: Succeeded/)).toBeTruthy();
   });
 
   it("keeps a blocked preview from executing", async () => {

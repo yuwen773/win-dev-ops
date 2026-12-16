@@ -19,4 +19,4 @@
 
 Undo 依据该次运行生成的固定记录，按实际应用顺序逆序还原。还原路径被占用时保留两份文件，占用解除后可再次申请 Undo。隔离大小表示已移入隔离的文件字节，永久删除大小表示实际删除的文件字节。盘面空间变化需单独测量。
 
-正式 schema 与受控样例见 [tests/contracts](../../tests/contracts)。从普通权限 Windows PowerShell 7 会话运行 `./tests/verify-storage-desktop-contract.ps1` 可验证真实脚本闭环、拒绝、部分完成、恢复冲突和中断。测试将业务文件放在唯一命名的独立临时目录。分权样例覆盖管理员阶段取消和回滚顺序，真实管理员执行入口由 M1b 接入。
+正式校验器（engine-core `contracts.rs`，经 `contract_validate` 示例二进制调用）与受控样例 与受控样例见 [tests/contracts/fixtures](../../tests/contracts/fixtures)。从普通权限 Windows PowerShell 7 会话运行 `./tests/verify-storage-desktop-contract.ps1` 可验证真实脚本闭环、拒绝、部分完成、恢复冲突和中断。测试将业务文件放在唯一命名的独立临时目录。分权样例覆盖管理员阶段取消和回滚顺序，真实管理员执行入口由 M1b 接入。

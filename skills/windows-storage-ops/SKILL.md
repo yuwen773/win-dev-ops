@@ -16,6 +16,8 @@ description: >-
 
 # Windows Storage Master — 磁盘清理大师
 
+> 回复语言：始终使用用户提问所用的语言（中文提问用中文回复，English question -> English answer）。
+
 An evidence-driven, verification-first Windows 10/11 storage skill built for developers
 and heavy AI coding-agent users. It combines **fast read-only deep auditing**, **guided
 interactive choices**, and **logged, reversible PowerShell automation**—never deleting

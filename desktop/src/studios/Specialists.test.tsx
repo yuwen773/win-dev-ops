@@ -8,7 +8,6 @@ import { EnvDoctor } from "./EnvDoctor";
 import { NetworkMatrix } from "./NetworkMatrix";
 import { AppBoxer } from "./AppBoxer";
 import { TimeMachineVault } from "./TimeMachineVault";
-import { AgentSlot } from "../shell/AgentSlot";
 import { engine } from "../engine/client";
 import { readFixture } from "../test/fixtures";
 
@@ -151,10 +150,10 @@ describe("M2 & M3 specialist studios and V2 AgentSlot", () => {
           command: "python",
           distinct_dir_count: 1,
           is_shadowed: false,
-          primary_path: "C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe",
+          primary_path: "C:\\Users\\DevUser\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe",
           primary_plane: "User",
           primary_class: "STORE_REDIRECTOR_STUB",
-          candidates: [{ file: "C:\\Users\\u\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe", plane: "User", classification: "STORE_REDIRECTOR_STUB", reparse_target: "AppInstallerPythonRedirector.exe", sibling_count: 1 }],
+          candidates: [{ file: "C:\\Users\\DevUser\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe", plane: "User", classification: "STORE_REDIRECTOR_STUB", reparse_target: "AppInstallerPythonRedirector.exe", sibling_count: 1 }],
         }],
         store_stubs: { primary: ["python"], secondary: [] },
         machine_overrides_user: [{ command: "python", winner: "D:\\anaconda\\python.exe", shadowed: ["D:\\py313\\python.exe"] }],
@@ -249,37 +248,6 @@ describe("M2 & M3 specialist studios and V2 AgentSlot", () => {
     }));
   });
 
-  it("AgentSlot mounts a V2 extension and routes commands exclusively through CommandBus", () => {
-    const requestPreview = vi.fn();
-    render(
-      wrap(
-        <AgentSlot
-          open
-          onClose={() => {}}
-          bus={{ requestPreview }}
-          extension={{
-            id: "test-agent",
-            title: "Test Copilot",
-            render: (bus) => (
-              <button
-                type="button"
-                onClick={() => bus.requestPreview({ domain: "perf", plan: { actions: [{ type: "admin_deep_audit" }] } })}
-              >
-                Suggest Deep Audit
-              </button>
-            ),
-          }}
-        />,
-      ),
-    );
-    expect(screen.getByText("Test Copilot")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Suggest Deep Audit" }));
-    expect(requestPreview).toHaveBeenCalledWith({
-      domain: "perf",
-      plan: { actions: [{ type: "admin_deep_audit" }] },
-    });
-  });
-
   it("TimeMachineVault routes held-item recovery through the recorded run instead of a direct item restore", async () => {
     const runId = "0123456789abcdef0123456789abcdef";
     mocked.listRuns.mockResolvedValue([{
@@ -345,7 +313,7 @@ describe("M2 & M3 specialist studios and V2 AgentSlot", () => {
         findings: [{
           type: "updater_cache",
           severity: "warning",
-          parameters: { name: "antigravity-updater", size_gib: 0.32, path: "C:\\Users\\yuwen\\AppData\\Local\\antigravity-updater" },
+          parameters: { name: "antigravity-updater", size_gib: 0.32, path: "C:\\Users\\DevUser\\AppData\\Local\\antigravity-updater" },
         }],
         coverage: { volumes: "measured", cache_backflow: "measured", native_config: "measured", git_worktrees: "measured" },
         native_configs: [],
@@ -363,7 +331,7 @@ describe("M2 & M3 specialist studios and V2 AgentSlot", () => {
     await waitFor(() =>
       expect(mocked.createPlanDraft).toHaveBeenCalledWith([
         {
-          path: "C:\\Users\\yuwen\\AppData\\Local\\antigravity-updater",
+          path: "C:\\Users\\DevUser\\AppData\\Local\\antigravity-updater",
           disposition: "quarantine",
           action_type: "quarantine_cache_dir",
         },

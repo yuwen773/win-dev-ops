@@ -341,6 +341,13 @@ function Update-StorageQuarantineSummary($Run) {
             $purgedBytes += $itemPurged
         }
     }
+    # Direct permanent deletions have no quarantine item; count their recorded bytes so
+    # Save-StorageRun's recomputation does not overwrite them back to zero.
+    foreach ($step in @($Run.steps)) {
+        if ($step.status -ceq 'IRREVERSIBLE' -and $step.Contains('purged_bytes')) {
+            $purgedBytes += [long]$step.purged_bytes
+        }
+    }
     $Run.summary.quarantined_bytes = $quarantinedBytes
     $Run.summary.purged_item_bytes = $purgedBytes
 }
@@ -597,10 +604,30 @@ function Invoke-StorageApprovedPlan(
                     # Claim the object first so a same-path replacement is verified before deletion.
                     Remove-StorageVerifiedFile $action.target $action.before
                     $step.status = 'IRREVERSIBLE'
-                    $run.summary.purged_item_bytes += $action.before.size_bytes
+                    $step.purged_bytes = [long]$action.before.size_bytes
                 }
             } catch {
                 $step.reason_code = if ($_.Exception.Message -cmatch '^[A-Z_]+$') { $_.Exception.Message } else { 'WRITE_FAILED' }
+                # If the original object is verifiably intact (e.g. sharing-violation on a
+                # locked file, or a failed move that was undone), this step is resolved as
+                # FAILED rather than left PREPARED for reconciliation. A killed process never
+                # reaches this handler, so durable PREPARED journal entries are preserved.
+                $resolved = $false
+                try {
+                    if ($action.reversible) {
+                        Assert-StorageFingerprint $action $LogDir
+                        if (-not (Test-Path -LiteralPath $hold)) { $resolved = $true }
+                    } elseif (Test-Path -LiteralPath $action.target) {
+                        Assert-StorageFingerprint $action $LogDir
+                        $resolved = $true
+                    }
+                } catch { $resolved = $false }
+                if ($resolved) {
+                    $step.status = 'FAILED'
+                    if ($action.reversible) {
+                        $run.quarantine_items = @($run.quarantine_items | Where-Object { $_.id -ne $item.id })
+                    }
+                }
                 Save-StorageRun $manifestPath $run $step
                 break
             }
@@ -708,9 +735,11 @@ function Update-StorageRecoveredSteps($Run, [string]$Manifest, [string]$LogDir) 
                 $step.status = 'UNDONE'
                 $evidence.item.state = 'restored'
             } else {
-                Assert-StorageHeldState $evidence $evidence.original
-                $step.status = 'FAILED'
-                $evidence.item.state = 'not_applied'
+                # PREPARED steps are only left behind by a killed process; keep them
+                # unresolved (availability 'unknown') for explicit reconciliation. A live
+                # failure that leaves the target intact is marked FAILED at execution time.
+                $unverified = $true
+                continue
             }
             $null = $step.Remove('undo_reason_code')
         } catch {

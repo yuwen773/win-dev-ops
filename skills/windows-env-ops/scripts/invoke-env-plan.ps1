@@ -169,7 +169,8 @@ foreach ($act in $userActions) {
             $backupRecords.Add([ordered]@{ plane = 'User'; type = $t; name = $name; prev_exists = $prev.Exists; prev_raw = $(if (Test-IsSecretEnvName $name) { '<REDACTED>' } else { $prev.RawValue }); prev_kind = $prev.Kind })
             $regArg = if ($overrideReg) { " -OverrideRegistryRoot '$(Escape-PsSingleQuote $overrideReg)'" } else { '' }
             if ($prev.Exists) {
-                $userUndoSteps.Add("Set-RegistryEnvEntry -Scope 'User' -Name '$(Escape-PsSingleQuote $prev.Name)' -Value '$(Escape-PsSingleQuote $prev.RawValue)' -Kind '$($prev.Kind)'$regArg")
+                $undoValExpr = if (Test-IsSecretEnvName $name -or (Test-LooksLikeSecretValue ([string]$prev.RawValue))) { Get-EnvUndoValueExpression ([string]$prev.RawValue) } else { "'$(Escape-PsSingleQuote $prev.RawValue)'" }
+                $userUndoSteps.Add("Set-RegistryEnvEntry -Scope 'User' -Name '$(Escape-PsSingleQuote $prev.Name)' -Value $undoValExpr -Kind '$($prev.Kind)'$regArg")
             } else {
                 $userUndoSteps.Add("[void](Remove-RegistryEnvEntry -Scope 'User' -Name '$(Escape-PsSingleQuote $name)'$regArg)")
             }
@@ -184,7 +185,8 @@ foreach ($act in $userActions) {
             if ($prev.Exists) {
                 $backupRecords.Add([ordered]@{ plane = 'User'; type = $t; name = $name; prev_exists = $true; prev_raw = $(if (Test-IsSecretEnvName $name) { '<REDACTED>' } else { $prev.RawValue }); prev_kind = $prev.Kind })
                 $regArg = if ($overrideReg) { " -OverrideRegistryRoot '$(Escape-PsSingleQuote $overrideReg)'" } else { '' }
-                $userUndoSteps.Add("Set-RegistryEnvEntry -Scope 'User' -Name '$(Escape-PsSingleQuote $prev.Name)' -Value '$(Escape-PsSingleQuote $prev.RawValue)' -Kind '$($prev.Kind)'$regArg")
+                $undoValExpr = if (Test-IsSecretEnvName $name -or (Test-LooksLikeSecretValue ([string]$prev.RawValue))) { Get-EnvUndoValueExpression ([string]$prev.RawValue) } else { "'$(Escape-PsSingleQuote $prev.RawValue)'" }
+                $userUndoSteps.Add("Set-RegistryEnvEntry -Scope 'User' -Name '$(Escape-PsSingleQuote $prev.Name)' -Value $undoValExpr -Kind '$($prev.Kind)'$regArg")
                 Protect-EnvStep
                 [void](Remove-RegistryEnvEntry -Scope 'User' -Name $name -OverrideRegistryRoot $overrideReg)
                 $userPathChanged = $true
@@ -370,7 +372,8 @@ if ($adminActions.Count -gt 0) {
                 $adminApplySteps.Add("Set-RegistryEnvEntry -Scope 'Machine' -Name '$(Escape-PsSingleQuote $name)' -Value '$(Escape-PsSingleQuote $val)' -Kind '$kind'")
                 $adminApplySteps.Add("Write-Output ""[ADMIN OK] Set Machine env '$name'""")
                 if ($prev.Exists) {
-                    $adminUndoSteps.Add("Set-RegistryEnvEntry -Scope 'Machine' -Name '$(Escape-PsSingleQuote $prev.Name)' -Value '$(Escape-PsSingleQuote $prev.RawValue)' -Kind '$($prev.Kind)'")
+                    $undoValExpr = if (Test-IsSecretEnvName $name -or (Test-LooksLikeSecretValue ([string]$prev.RawValue))) { Get-EnvUndoValueExpression ([string]$prev.RawValue) } else { "'$(Escape-PsSingleQuote $prev.RawValue)'" }
+                    $adminUndoSteps.Add("Set-RegistryEnvEntry -Scope 'Machine' -Name '$(Escape-PsSingleQuote $prev.Name)' -Value $undoValExpr -Kind '$($prev.Kind)'")
                 } else {
                     $adminUndoSteps.Add("[void](Remove-RegistryEnvEntry -Scope 'Machine' -Name '$(Escape-PsSingleQuote $name)')")
                 }
@@ -382,7 +385,8 @@ if ($adminActions.Count -gt 0) {
                     $backupRecords.Add([ordered]@{ plane = 'Admin'; type = $t; name = $name; prev_exists = $true; prev_raw = $(if (Test-IsSecretEnvName $name) { '<REDACTED>' } else { $prev.RawValue }); prev_kind = $prev.Kind })
                     $adminApplySteps.Add("[void](Remove-RegistryEnvEntry -Scope 'Machine' -Name '$(Escape-PsSingleQuote $name)')")
                     $adminApplySteps.Add("Write-Output ""[ADMIN OK] Removed Machine env '$name'""")
-                    $adminUndoSteps.Add("Set-RegistryEnvEntry -Scope 'Machine' -Name '$(Escape-PsSingleQuote $prev.Name)' -Value '$(Escape-PsSingleQuote $prev.RawValue)' -Kind '$($prev.Kind)'")
+                    $undoValExpr = if (Test-IsSecretEnvName $name -or (Test-LooksLikeSecretValue ([string]$prev.RawValue))) { Get-EnvUndoValueExpression ([string]$prev.RawValue) } else { "'$(Escape-PsSingleQuote $prev.RawValue)'" }
+                    $adminUndoSteps.Add("Set-RegistryEnvEntry -Scope 'Machine' -Name '$(Escape-PsSingleQuote $prev.Name)' -Value $undoValExpr -Kind '$($prev.Kind)'")
                 } else {
                     $adminApplySteps.Add("Write-Output ""[ADMIN SKIP] Machine env '$name' already absent""")
                 }

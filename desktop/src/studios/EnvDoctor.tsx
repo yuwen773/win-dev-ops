@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { Button, GlassSurface, Input, Spinner } from "../ui/primitives";
 import { engine } from "../engine/client";
-import type { EnvAudit } from "../contracts/types";
+import { parseEnvAudit } from "../contracts/parse";
 import type { SpecialistDraft } from "../execution-drawer/ExecutionDrawer";
 import { formatFriendlyTime } from "../copy/triage";
 import { useI18n } from "../i18n/useI18n";
@@ -14,7 +14,6 @@ interface EnvDoctorProps {
 
 export function EnvDoctor({ onPreviewPlan }: EnvDoctorProps) {
   const { t, language } = useI18n();
-  const zh = language === "zh-CN";
   const { env: cached, revisions, setEnvAudit } = useAuditCache();
   const audit = cached?.data ?? null;
   const stale = Boolean(cached && cached.revision < (revisions.env ?? 0));
@@ -30,10 +29,13 @@ export function EnvDoctor({ onPreviewPlan }: EnvDoctorProps) {
     setProblem(null);
     try {
       const outcome = await engine.auditSpecialist("env");
+      if (outcome.contract_error) throw new Error(outcome.contract_error);
       if (outcome.exit_code !== 0 || !outcome.document) {
         throw new Error(outcome.message ?? `exit ${outcome.exit_code}`);
       }
-      setEnvAudit(outcome.document as EnvAudit);
+      const parsed = parseEnvAudit(outcome.document);
+      if (!parsed.ok) throw new Error(parsed.message);
+      setEnvAudit(parsed.value);
     } catch (cause) {
       setProblem(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -98,7 +100,7 @@ export function EnvDoctor({ onPreviewPlan }: EnvDoctorProps) {
           {stale && (
             <span className="wdo-badge-yellow inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px]">
               <RefreshCw size={11} />
-              {zh ? "已执行变更，建议刷新" : "Changed — refresh"}
+              {t("common.staleRefresh")}
             </span>
           )}
           <Button size="sm" variant="filled" onClick={() => void runAudit()} disabled={busy}>
@@ -122,12 +124,12 @@ export function EnvDoctor({ onPreviewPlan }: EnvDoctorProps) {
                   <div key={item.command} className="wdo-chip rounded-xl px-3 py-2.5">
                     <div className="font-mono font-semibold">{item.command}</div>
                     <div className="mt-1 break-all">
-                      <span className="wdo-badge-yellow rounded px-1.5 py-0.5 text-[11px]">Machine Winner</span>{" "}
+                      <span className="wdo-badge-yellow rounded px-1.5 py-0.5 text-[11px]">{t("env.machineWinner")}</span>{" "}
                       <span className="font-mono">{item.winner}</span>
                     </div>
                     {item.shadowed.map((sh) => (
                       <div key={sh} className="mt-1 break-all text-[var(--lg-muted)]">
-                        <span className="rounded bg-current/10 px-1.5 py-0.5 text-[11px]">Shadowed User</span>{" "}
+                        <span className="rounded bg-current/10 px-1.5 py-0.5 text-[11px]">{t("env.shadowedUser")}</span>{" "}
                         <span className="font-mono">{sh}</span>
                       </div>
                     ))}
@@ -189,7 +191,7 @@ export function EnvDoctor({ onPreviewPlan }: EnvDoctorProps) {
               </div>
               <div className="flex flex-col gap-2 text-xs">
                 <div className="flex items-center justify-between gap-2 rounded bg-current/5 px-3 py-2">
-                  <span>PYTHONUTF8 (User): <strong>{isOn(audit.switches.pythonutf8_user) ? "1 (ON)" : "OFF"}</strong></span>
+                  <span>PYTHONUTF8 (User): <strong>{isOn(audit.switches.pythonutf8_user) ? t("env.on1") : t("env.offState")}</strong></span>
                   <Button
                     size="sm"
                     onClick={() =>
@@ -204,7 +206,7 @@ export function EnvDoctor({ onPreviewPlan }: EnvDoctorProps) {
                       })
                     }
                   >
-                    {isOn(audit.switches.pythonutf8_user) ? "Set OFF" : "Set 1"}
+                    {isOn(audit.switches.pythonutf8_user) ? t("env.setOff") : t("env.setOn1")}
                   </Button>
                 </div>
                 <div className="flex items-center justify-between gap-2 rounded bg-current/5 px-3 py-2">
@@ -221,11 +223,11 @@ export function EnvDoctor({ onPreviewPlan }: EnvDoctorProps) {
                       })
                     }
                   >
-                    Set false
+                    {t("env.setFalse")}
                   </Button>
                 </div>
                 <div className="flex items-center justify-between gap-2 rounded bg-current/5 px-3 py-2">
-                  <span>Win32 LongPathsEnabled: <strong>{isOn(audit.switches.long_paths_enabled) ? "ON" : "OFF"}</strong></span>
+                  <span>{t("env.longPathsLabel")}: <strong>{isOn(audit.switches.long_paths_enabled) ? "ON" : t("env.offState")}</strong></span>
                   <Button
                     size="sm"
                     onClick={() =>
@@ -238,11 +240,11 @@ export function EnvDoctor({ onPreviewPlan }: EnvDoctorProps) {
                       })
                     }
                   >
-                    {isOn(audit.switches.long_paths_enabled) ? "Disable" : "Enable"}
+                    {isOn(audit.switches.long_paths_enabled) ? t("env.disable") : t("env.enable")}
                   </Button>
                 </div>
                 <div className="flex items-center justify-between gap-2 rounded bg-current/5 px-3 py-2">
-                  <span>Developer Mode: <strong>{isOn(audit.switches.dev_mode_enabled) ? "ON" : "OFF"}</strong></span>
+                  <span>{t("env.devModeLabel")}: <strong>{isOn(audit.switches.dev_mode_enabled) ? "ON" : t("env.offState")}</strong></span>
                   <Button
                     size="sm"
                     onClick={() =>
@@ -255,7 +257,7 @@ export function EnvDoctor({ onPreviewPlan }: EnvDoctorProps) {
                       })
                     }
                   >
-                    {isOn(audit.switches.dev_mode_enabled) ? "Disable" : "Enable"}
+                    {isOn(audit.switches.dev_mode_enabled) ? t("env.disable") : t("env.enable")}
                   </Button>
                 </div>
               </div>
@@ -269,16 +271,16 @@ export function EnvDoctor({ onPreviewPlan }: EnvDoctorProps) {
               return (
                 <div key={planeKey} className="flex flex-col gap-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <strong>{plane.scope} PATH ({plane.entry_count} entries, dead={plane.dead_count}, dup={plane.duplicate_count})</strong>
+                    <strong>{t("env.pathPlane", { scope: plane.scope, count: plane.entry_count, dead: plane.dead_count, dup: plane.duplicate_count })}</strong>
                     <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${plane.registry_kind === "ExpandString" ? "wdo-badge-green" : "wdo-badge-yellow"}`}>
-                      Kind: {plane.registry_kind}
+                      {t("env.kindLabel", { kind: plane.registry_kind })}
                     </span>
                   </div>
                   <div className="max-h-44 overflow-y-auto rounded bg-current/5 p-2 font-mono text-[11px]">
                     {plane.entries.map((e) => (
                       <div key={`${planeKey}-${e.index}-${e.raw}`} className="flex items-center justify-between gap-2 border-b border-current/5 py-1">
                         <span className={`break-all ${!e.exists ? "text-[var(--wdo-status-red)]" : ""}`}>
-                          [{e.index}] {e.raw} {!e.exists ? "(DEAD)" : ""} {e.protected ? "(PROTECTED)" : ""}
+                          [{e.index}] {e.raw} {!e.exists ? t("env.deadMark") : ""} {e.protected ? t("env.protectedMark") : ""}
                         </span>
                         {!e.exists && !e.protected && (
                           <Button

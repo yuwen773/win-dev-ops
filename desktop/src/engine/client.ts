@@ -13,6 +13,14 @@ export interface EngineOutcome {
   exit_code: number;
   document: unknown | null;
   message: string | null;
+  contract_error?: string | null;
+}
+
+/** Throw when the Rust engine reported a contract mismatch, even if a document is present. */
+export function assertContractOk(outcome: EngineOutcome): void {
+  if (outcome.contract_error) {
+    throw new Error(outcome.contract_error);
+  }
 }
 
 export interface TriageRecord {

@@ -213,8 +213,13 @@ pub fn validate_preview(document: &Value) -> Result<(), ContractError> {
     for (index, action) in require_array(map, "actions", "preview")?.iter().enumerate() {
         let label = format!("preview.actions[{index}]");
         let item = as_object(action, &label)?;
-        for key in ["step_id", "type", "target", "scope", "risk", "status", "reason_code"] {
+        for key in ["step_id", "type", "target", "risk", "status", "reason_code"] {
             require_string(item, key, &label)?;
+        }
+        require_string(item, "scope", &label)?;
+        let scope = item.get("scope").and_then(Value::as_str).unwrap_or_default();
+        if !matches!(scope, "user" | "admin") {
+            return Err(invalid(&format!("{label}.scope is not a recognised value")));
         }
         require_bool(item, "reversible", &label)?;
         require_bool(item, "requires_permanent_confirmation", &label)?;
@@ -238,23 +243,44 @@ pub fn validate_run(document: &Value) -> Result<(), ContractError> {
     for key in ["domain", "run_id", "preview_id", "plan_sha256", "created_at", "status", "reason_code"] {
         require_string(map, key, "run manifest")?;
     }
+    const RUN_STATUSES: [&str; 7] = ["RUNNING", "SUCCEEDED", "FAILED", "PARTIAL", "CANCELLED", "REJECTED", "INTERRUPTED"];
+    const PHASE_STATUSES: [&str; 6] = ["NOT_RUN", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED", "INTERRUPTED"];
+    const STEP_STATUSES: [&str; 9] = ["NOT_RUN", "PREPARED", "APPLIED", "FAILED", "IRREVERSIBLE_STARTED", "IRREVERSIBLE", "UNDO_PREPARED", "UNDONE", "UNDO_CONFLICT"];
+    fn require_enum(item: &serde_json::Map<String, Value>, key: &str, allowed: &[&str], label: &str) -> Result<(), ContractError> {
+        require_string(item, key, label)?;
+        let value = item.get(key).and_then(Value::as_str).unwrap_or_default();
+        if allowed.contains(&value) { Ok(()) } else { Err(invalid(&format!("{label}.{key} is not a recognised value"))) }
+    }
+    require_enum(map, "status", &RUN_STATUSES, "run manifest")?;
+    if let Some(observation) = map.get("observation") {
+        if !observation.as_str().is_some_and(|v| matches!(v, "ACTIVE" | "NEEDS_VERIFICATION")) {
+            return Err(invalid("run manifest.observation is not a recognised value"));
+        }
+    }
+    if let Some(undo_status) = map.get("undo_status") {
+        if !undo_status.as_str().is_some_and(|v| matches!(v, "RUNNING" | "SUCCEEDED" | "NEEDS_ATTENTION")) {
+            return Err(invalid("run manifest.undo_status is not a recognised value"));
+        }
+    }
     for (index, phase) in require_array(map, "phases", "run manifest")?.iter().enumerate() {
         let label = format!("run manifest.phases[{index}]");
         let item = as_object(phase, &label)?;
-        require_string(item, "scope", &label)?;
-        require_string(item, "status", &label)?;
+        require_enum(item, "scope", &["user", "admin"], &label)?;
+        require_enum(item, "status", &PHASE_STATUSES, &label)?;
     }
     for (index, step) in require_array(map, "steps", "run manifest")?.iter().enumerate() {
         let label = format!("run manifest.steps[{index}]");
         let item = as_object(step, &label)?;
-        for key in ["step_id", "type", "scope", "status"] {
-            require_string(item, key, &label)?;
-        }
+        require_string(item, "step_id", &label)?;
+        require_string(item, "type", &label)?;
+        require_enum(item, "scope", &["user", "admin"], &label)?;
+        require_enum(item, "status", &STEP_STATUSES, &label)?;
         require_bool(item, "reversible", &label)?;
     }
-    require_string(
+    require_enum(
         require_object(map, "rollback", "run manifest")?,
         "availability",
+        &["full", "partial", "none", "unknown"],
         "run manifest.rollback",
     )?;
     for (index, item_value) in require_array(map, "quarantine_items", "run manifest")?

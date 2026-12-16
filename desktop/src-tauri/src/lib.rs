@@ -81,6 +81,7 @@ impl AppState {
 }
 
 fn resolve_scripts_root() -> PathBuf {
+    #[cfg(debug_assertions)]
     if let Ok(value) = std::env::var("WIN_DEV_OPS_SKILLS_ROOT") {
         return PathBuf::from(value);
     }
@@ -93,10 +94,22 @@ fn resolve_scripts_root() -> PathBuf {
             }
         }
     }
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills")
+    #[cfg(debug_assertions)]
+    {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        // Release builds must not embed the build machine's source path.
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("skills")))
+            .unwrap_or_else(|| PathBuf::from("skills"))
+    }
 }
 
 fn resolve_work_dir() -> PathBuf {
+    #[cfg(debug_assertions)]
     if let Ok(value) = std::env::var("WIN_DEV_OPS_DESKTOP_HOME") {
         return PathBuf::from(value);
     }
@@ -381,7 +394,15 @@ fn create_plan_draft(
 #[tauri::command(async)]
 fn preview_plan(state: State<'_, AppState>, draft_path: String) -> Result<EngineOutcome, String> {
     let paths = state.engine_paths()?;
-    ops_runner::preview_plan(&paths, Path::new(&draft_path)).map_err(|error| error.to_string())
+    // Only drafts produced under the app work dir may be previewed (audit D-F2):
+    // canonicalize both sides and require the work-dir prefix.
+    let draft = Path::new(&draft_path);
+    let canonical_draft = draft.canonicalize().map_err(|_| "draft path is not accessible".to_string())?;
+    let canonical_work = paths.work_dir.canonicalize().unwrap_or_else(|_| paths.work_dir.clone());
+    if !canonical_draft.starts_with(&canonical_work) || !canonical_draft.is_file() {
+        return Err("draft path is outside the application work directory".into());
+    }
+    ops_runner::preview_plan(&paths, &canonical_draft).map_err(|error| error.to_string())
 }
 
 #[tauri::command(async)]
@@ -455,6 +476,7 @@ pub fn run() {
     let work_dir = resolve_work_dir();
     let data_dir = resolve_data_dir(&work_dir).to_owned();
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             scripts_root: resolve_scripts_root(),
             history: TriageHistory::new(data_dir.join("triage-history")),

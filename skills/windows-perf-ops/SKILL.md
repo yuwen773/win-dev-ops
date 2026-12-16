@@ -17,6 +17,8 @@ description: >-
 
 # Windows Perf Ops — Windows 性能与功耗运维大师
 
+> 回复语言：始终使用用户提问所用的语言（中文提问用中文回复，English question -> English answer）。
+
 An evidence-first, anti-snake-oil Windows 10/11 performance and power operations skill.
 It combines **locale-independent read-only diagnostics** (including **zero-admin, zero-WDK
 kernel Non-Paged Pool tag attribution**), **remote-control & unattended-agent safety guards**,

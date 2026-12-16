@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 
-ROOTS = (".claude-plugin", ".codex-plugin", "assets", "rules", "skills")
+ROOTS = (".claude-plugin", ".codex-plugin", "assets", "rules", "skills", "scripts", "desktop/src", "tests", "demo", "site")
 FILES = ("plugin.json", "README.md", "README.en.md", "CHANGELOG.md", "LICENSE", "sync-manifest.json")
 IMAGES = {".gif", ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
 SIGNATURE = re.compile(

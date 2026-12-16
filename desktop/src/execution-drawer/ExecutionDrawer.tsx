@@ -25,6 +25,7 @@ import { parsePreview, parseRun } from "../contracts/parse";
 import type { Domain, PreviewAction, QuarantineItem, StoragePreview, StorageRun } from "../contracts/types";
 import { formatBytes } from "../lib/format";
 import { useI18n } from "../i18n/useI18n";
+import type { TranslationKey } from "../i18n/dict";
 
 export interface SpecialistDraft {
   domain: Specialist;
@@ -65,6 +66,40 @@ function toProblem(cause: unknown): Problem {
   return { message: cause instanceof Error ? cause.message : String(cause), unsupported: false };
 }
 
+const SCOPE_KEYS: Record<string, TranslationKey> = { user: "drawer.scopeUser", admin: "drawer.scopeAdmin" };
+const RISK_KEYS: Record<string, TranslationKey> = { reversible: "drawer.riskReversible", permanent: "drawer.riskPermanent" };
+const STATUS_KEYS: Record<string, TranslationKey> = {
+  READY: "drawer.statusReady",
+  BLOCKED: "drawer.statusBlocked",
+  SUCCEEDED: "drawer.statusSucceeded",
+  FAILED: "drawer.statusFailed",
+  RUNNING: "drawer.statusRunning",
+  PARTIAL: "drawer.statusPartial",
+  CANCELLED: "drawer.statusCancelled",
+  REJECTED: "drawer.statusRejected",
+  INTERRUPTED: "drawer.statusInterrupted",
+  NOT_RUN: "drawer.statusNotRun",
+  PREPARED: "drawer.statusPrepared",
+  APPLIED: "drawer.statusApplied",
+  IRREVERSIBLE_STARTED: "drawer.statusIrreversibleStarted",
+  IRREVERSIBLE: "drawer.statusIrreversible",
+  UNDO_PREPARED: "drawer.statusUndoPrepared",
+  UNDONE: "drawer.statusUndone",
+  UNDO_CONFLICT: "drawer.statusUndoConflict",
+  NEEDS_ATTENTION: "drawer.statusNeedsAttention",
+};
+const AVAILABILITY_KEYS: Record<string, TranslationKey> = {
+  full: "drawer.availabilityFull",
+  partial: "drawer.availabilityPartial",
+  none: "drawer.availabilityNone",
+  unknown: "common.unknown",
+};
+
+function enumLabel(map: Record<string, TranslationKey>, value: string, t: (key: TranslationKey) => string, unknown: string): string {
+  const key = map[value];
+  return key ? t(key) : unknown;
+}
+
 export function ExecutionDrawer({
   open,
   onOpenChange,
@@ -76,7 +111,9 @@ export function ExecutionDrawer({
   specialistPlan,
   quarantineAction,
 }: ExecutionDrawerProps) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const dateTime = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
+  const formatInboxTime = (value: string) => { const d = new Date(value); return Number.isFinite(d.getTime()) ? dateTime.format(d) : value; };
   const [phase, setPhase] = useState<Phase>("idle");
   const [preview, setPreview] = useState<StoragePreview | null>(null);
   const [previewProblem, setPreviewProblem] = useState<Problem | null>(null);
@@ -89,6 +126,11 @@ export function ExecutionDrawer({
   const request = useRef(0);
 
   const applyRun = useCallback((outcome: EngineOutcome) => {
+    if (outcome.contract_error) {
+      setRun(null);
+      setRunProblem({ message: outcome.contract_error, unsupported: false });
+      return;
+    }
     if (outcome.document === null) {
       setRun(null);
       setRunProblem({ message: outcome.message ?? `exit ${outcome.exit_code}`, unsupported: false });
@@ -141,6 +183,10 @@ export function ExecutionDrawer({
         : engine.previewPlan(draftPath ?? "");
       void result.then(outcome => {
         if (request.current !== sequence) return;
+        if (outcome.contract_error) {
+          setPreviewProblem({ message: outcome.contract_error, unsupported: false });
+          return;
+        }
         if (outcome.document === null) {
           setPreviewProblem({ message: outcome.message ?? `exit ${outcome.exit_code}`, unsupported: false });
           return;
@@ -264,7 +310,7 @@ export function ExecutionDrawer({
       </ModalHeader>
       <ModalBody>
         <div className="flex flex-col gap-4">
-          {inbox && <p className="text-xs">{t("inbox.source", { name: inbox.submitted_by, time: inbox.submitted_at })}</p>}
+          {inbox && <p className="text-xs">{t("inbox.source", { name: inbox.submitted_by, time: formatInboxTime(inbox.submitted_at) })}</p>}
           {preview?.approvable && preview.actions.some(action => action.scope === "admin") && <p className="text-xs">{t("storage.adminUac")}</p>}
           {(phase === "previewing" || phase === "querying") && <Spinner aria-label={t(phase === "querying" ? "drawer.querying" : "drawer.previewing")} />}
           {previewProblem && (
@@ -387,9 +433,9 @@ function ActionTable({ actions }: { actions: PreviewAction[] }) {
                   : action.after.pending_reboot ? `${action.after.initial_mb}–${action.after.maximum_mb} MB · ${t("storage.pendingReboot")}`
                     : action.after.state}
               </td>
-              <td className="py-1">{action.scope}</td>
+              <td className="py-1">{enumLabel(SCOPE_KEYS, action.scope, t, unknown)}</td>
               <td className="py-1">
-                {action.risk} · {action.reversible ? t("drawer.reversible") : t("drawer.irreversible")}
+                {enumLabel(RISK_KEYS, action.risk, t, unknown)} · {action.reversible ? t("drawer.reversible") : t("drawer.irreversible")}
               </td>
               <td className="py-1">
                 {action.preconditions
@@ -397,7 +443,7 @@ function ActionTable({ actions }: { actions: PreviewAction[] }) {
                   .join(" ") || t("common.none")}
               </td>
               <td className="py-1">
-                {action.status}
+                {enumLabel(STATUS_KEYS, action.status, t, unknown)}
                 {action.reason_code && ` · ${action.reason_code}`}
               </td>
             </tr>
@@ -414,18 +460,18 @@ function RunView({ run }: { run: StorageRun }) {
   return (
     <GlassSurface variant="regular" className="flex flex-col gap-2 p-3">
       <p className="text-sm">
-        {t("drawer.runStatus")}: {run.observation === "NEEDS_VERIFICATION" ? t("drawer.runUnverified") : run.status}
+        {t("drawer.runStatus")}: {run.observation === "NEEDS_VERIFICATION" ? t("drawer.runUnverified") : enumLabel(STATUS_KEYS, run.status, t, unknown)}
         {run.reason_code && ` · ${run.reason_code}`}
       </p>
       <p className="text-xs">
-        {t("drawer.phases")}: {run.phases.map((phase) => `${phase.scope}=${phase.status}`).join(" ")}
+        {t("drawer.phases")}: {run.phases.map((phase) => `${enumLabel(SCOPE_KEYS, phase.scope, t, unknown)}=${enumLabel(STATUS_KEYS, phase.status, t, unknown)}`).join(" ")}
       </p>
       <p className="text-xs">
-        {t("drawer.rollback")}: {run.rollback.availability}
+        {t("drawer.rollback")}: {enumLabel(AVAILABILITY_KEYS, run.rollback.availability, t, unknown)}
       </p>
       {run.undo_status && (
         <p className="text-xs">
-          {t("drawer.undoStatus")}: {run.undo_status}
+          {t("drawer.undoStatus")}: {enumLabel(STATUS_KEYS, run.undo_status, t, unknown)}
         </p>
       )}
       <table className="w-full text-left text-xs">
@@ -442,7 +488,7 @@ function RunView({ run }: { run: StorageRun }) {
             <tr key={step.step_id} className="border-t border-white/10">
               <td className="py-1">{step.step_id}</td>
               <td className="py-1">
-                {step.status}
+                {enumLabel(STATUS_KEYS, step.status, t, unknown)}
                 {step.undo_reason_code && ` · ${step.undo_reason_code}`}
                 {step.pending_reboot && ` · ${t("storage.pendingReboot")}`}
               </td>
@@ -461,7 +507,7 @@ function RunView({ run }: { run: StorageRun }) {
         <ul className="text-xs">
           {run.quarantine_items.map((item) => (
             <li key={item.id} className="break-all">
-              {item.state} · {formatBytes(item.size_bytes, unknown)} · {item.quarantine_path}
+              {enumLabel(STATUS_KEYS, item.state, t, unknown)} · {formatBytes(item.size_bytes, unknown)} · {item.quarantine_path}
             </li>
           ))}
         </ul>

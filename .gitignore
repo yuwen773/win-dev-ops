@@ -12,3 +12,13 @@ desktop/node_modules/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
 desktop/release-artifacts/
+.claude/agents/
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.pem
+*.key
+env-audit-baseline.json
+env-topology.json

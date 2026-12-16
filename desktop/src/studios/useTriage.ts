@@ -45,6 +45,10 @@ export function useTriage() {
     setProblem(null);
     try {
       const outcome = await engine.runTriage();
+      if (outcome.contract_error) {
+        setProblem({ message: outcome.contract_error, unsupported: false });
+        return;
+      }
       if (outcome.document === null) {
         setProblem({ message: outcome.message ?? `exit ${outcome.exit_code}`, unsupported: false });
         return;

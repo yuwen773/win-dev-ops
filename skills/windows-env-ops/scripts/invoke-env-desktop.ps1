@@ -7,6 +7,7 @@ param(
     [string]$PlanSha256,
     [string]$OutJson,
     [string]$LogDir = (Join-Path $env:LOCALAPPDATA 'windows-env-ops\logs'),
+    [switch]$AllowFixtureTargets,
     [switch]$ConfirmedByUser
 )
 
@@ -106,6 +107,12 @@ function Inspect-EnvAction($Action, [int]$Index) {
         return $entry
     }
 
+    if (-not $AllowFixtureTargets -and ($Action.registry_root -or $Action.git_config_file -or $Action.windowsapps_dir)) {
+        $entry.status = 'BLOCKED'
+        $entry.reason_code = 'FIXTURE_TARGET_FORBIDDEN'
+        $entry.preconditions = @([ordered]@{ code = 'ENV_SAFETY_GUARD'; passed = $false })
+        return $entry
+    }
     $regScope = if ($Action.scope) { [string]$Action.scope } else { 'User' }
     $overrideReg = if ($Action.registry_root) { [string]$Action.registry_root } else { $null }
 

@@ -29,10 +29,10 @@ $script:ProtectedPathRegexes = @(
 )
 
 # Word/delimiter-bounded secret & credential-identity env var regex (never false-positives on PATH/PATHEXT/PSModulePath)
-$script:SecretNameRegex = '(?i)((^|[_-])(KEY|APIKEY|TOKEN|SECRET|PASS|PASSWORD|PWD|CRED|CREDENTIAL|AUTH|COOKIE|BEARER|PAT|PRIVATE|CERT|SAS|DSN|CONNSTR|CONNECTIONSTRING)($|[_-])|[_-](USERNAME|LOGIN|ACCOUNT|EMAIL)$)'
+$script:SecretNameRegex = '(?i)((^|[_-])(KEY|APIKEY|TOKEN|SECRET|PASS|PASSWORD|PWD|CRED|CREDENTIAL|AUTH|COOKIE|BEARER|PAT|PRIVATE|CERT|SAS|DSN|CONNSTR|CONNECTIONSTRING|SESSION|URL|URI)($|[_-])|[_-](USERNAME|LOGIN|ACCOUNT|EMAIL)$|SECRET$)'
 
 # High-confidence secret value patterns (fail-closed value-level scan)
-$script:SecretValueRegex = '(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.)'
+$script:SecretValueRegex = '(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-(?:live|test)?_?[A-Za-z0-9_-]{20,}|(?:npm_|pypi-)[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.|[A-Za-z][A-Za-z0-9+.-]*://[^\s/@"'']+:[^\s/@"'']+@)'
 
 function Test-IsAdministrator {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -446,4 +446,18 @@ function Invoke-NativeCapture {
     } catch {
         return [PSCustomObject]@{ ExitCode = -998; StdOut = ''; StdErr = $_.Exception.Message; TimedOut = $false }
     }
+}
+
+
+function Protect-EnvUndoValue([string]$Value) {
+    # DPAPI (current user) so undo.ps1 never stores plaintext secret values.
+    if ([string]::IsNullOrEmpty($Value)) { return '' }
+    return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Value)) | ForEach-Object {
+        ConvertTo-SecureString -String $Value -AsPlainText -Force | ConvertFrom-SecureString
+    }
+}
+
+function Get-EnvUndoValueExpression([string]$Value) {
+    $hex = Protect-EnvUndoValue -Value $Value
+    return "([System.Net.NetworkCredential]::new('', (ConvertTo-SecureString '$hex')).Password)"
 }

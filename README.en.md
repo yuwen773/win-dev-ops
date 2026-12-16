@@ -120,6 +120,8 @@ Each specialist maintains its own canonical repository; [sync-manifest.json](syn
 ```text
 win-dev-ops/
 ├── desktop/                            # Tauri v2 + React 19 + Glisse desktop cockpit (see desktop/README.md)
+│   ├── src/                            # Five-pillar cockpit, execution drawer, preference shell
+│   └── src-tauri/                      # Rust native telemetry and PowerShell 7 engine orchestration
 ├── site/                               # Static GitHub Pages landing site (deployed to yuwen773.github.io/win-dev-ops)
 ├── skills/                             # 1 native triage dispatcher + 5 tag-pinned specialists
 ├── rules/AGENTS.md                     # Lean routing table + 6 cross-domain guardrails (<= 45 lines)
@@ -135,6 +137,9 @@ win-dev-ops/
 ```powershell
 # Desktop dev mode (Node 22, PowerShell 7, Rust stable, MSVC)
 cd desktop; npm ci; npm run tauri dev
+
+# Offline desktop packaging (NSIS, Portable ZIP, SHA256SUMS.txt)
+pwsh.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File .\desktop\scripts\package-release.ps1 -Offline
 
 # Desktop frontend gate (typecheck, Glisse isolation, Vitest, build, bundle size)
 npm --prefix .\desktop run verify

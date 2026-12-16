@@ -17,6 +17,8 @@ description: >-
 
 # Win Dev Triage — Windows 开发机 五维只读分诊台
 
+> 回复语言：始终使用用户提问所用的语言（中文提问用中文回复，English question -> English answer）。
+
 A **100% read-only, zero-admin triage dispatcher (25-second default probe budget)** for the `win-dev-ops` suite.
 It NEVER modifies files, Registry, services, network settings, or environment variables.
 Its sole job is to score all 5 workstation pillars quickly and route the user to the
