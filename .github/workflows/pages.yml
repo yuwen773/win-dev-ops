@@ -35,6 +35,7 @@ jobs:
 
       - name: Sync shared brand assets into site
         run: |
+          mkdir -p site/assets
           cp desktop/src/assets/brand-logo.png site/assets/brand-logo.png
           cp desktop/public/favicon.png site/assets/favicon.png
 
